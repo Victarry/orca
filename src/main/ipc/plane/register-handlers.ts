@@ -135,15 +135,12 @@ export function registerPlaneHandlers(ipc: IpcHandleRegistrar = ipcMain): void {
     return getPlaneIssue(args.keyOrUrl.trim(), normalizeSiteId(args.siteId))
   })
 
-  ipc.handle(
-    'plane:issueComments',
-    async (_event, args: { keyOrUrl: string; siteId?: string }) => {
-      if (typeof args?.keyOrUrl !== 'string' || !args.keyOrUrl.trim()) {
-        return []
-      }
-      return getPlaneIssueComments(args.keyOrUrl.trim(), normalizeSiteId(args.siteId))
+  ipc.handle('plane:issueComments', async (_event, args: { keyOrUrl: string; siteId?: string }) => {
+    if (typeof args?.keyOrUrl !== 'string' || !args.keyOrUrl.trim()) {
+      return []
     }
-  )
+    return getPlaneIssueComments(args.keyOrUrl.trim(), normalizeSiteId(args.siteId))
+  })
 
   ipc.handle('plane:createIssue', async (_event, args: PlaneCreateIssueArgs) => {
     if (typeof args?.projectIdOrKey !== 'string' || !args.projectIdOrKey.trim()) {

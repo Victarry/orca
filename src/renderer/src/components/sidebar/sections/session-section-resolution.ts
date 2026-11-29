@@ -32,7 +32,7 @@ import {
 import type { TerminalTab } from '../../../../../shared/workspace-layout/terminal-tab-types'
 import type { DetectedWorktreeListResult, Worktree } from '../../../../../shared/worktree/types'
 import type { Repo } from '../../../../../shared/repository/repo-types'
-import { structuredAgentSessionPaneKey } from '../../../../../shared/agent-session/view/structured-agent-session-projection'
+import { chatPaneKey } from '../../../../../shared/agent-session/view/structured-agent-session-projection'
 
 export type ResolvedSectionSession =
   | {
@@ -251,7 +251,7 @@ export function resolveTerminalTabPrimaryPaneKey(
   nativeChatSessionId?: string
 ): string | null {
   if (nativeChatSessionId) {
-    return structuredAgentSessionPaneKey(tabId, nativeChatSessionId)
+    return chatPaneKey(nativeChatSessionId)
   }
   const layout = state.terminalLayoutsByTabId[tabId]
   if (layout?.activeLeafId && isTerminalLeafId(layout.activeLeafId)) {

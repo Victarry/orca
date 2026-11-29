@@ -6,6 +6,7 @@ import { signMacApp } from '../../config/scripts/desktop-distribution/macos/sign
 import {
   assertAppNotRunning,
   assertProdRollbackReady,
+  buildMacNativeHelperArgs,
   buildPersonalMacPlan,
   DEFAULT_SIGN_IDENTITY,
   findRunningProcessesForApp,
@@ -543,6 +544,27 @@ describe('buildPersonalMacPlan', () => {
     expect(devInstallOnlyPlan.mode).toBe('install-only')
     expect(devInstallOnlyPlan.backupAppPath).toBeNull()
     expect(devInstallOnlyPlan.steps.join('\n')).toContain('--allow-commit-mismatch')
+  })
+
+  it('builds all required single-arch macOS native helpers including orca-socket-owner', () => {
+    const devHelpers = buildMacNativeHelperArgs(resolveChannelConfig('dev', 'arm64'))
+    const scripts = devHelpers.map((args) => args[0])
+    expect(scripts).toEqual([
+      'config/scripts/native-build/macos/build-computer-macos.mjs',
+      'config/scripts/native-build/macos/build-keyboard-layout-macos.mjs',
+      'config/scripts/native-build/macos/build-notification-status-macos.mjs',
+      'config/scripts/native-build/macos/build-process-footprint-macos.mjs',
+      'config/scripts/native-build/macos/build-socket-owner-macos.mjs'
+    ])
+    for (const helperScript of scripts) {
+      expect(existsSync(resolve(REPO_ROOT, helperScript))).toBe(true)
+    }
+    expect(devHelpers[2]).toEqual([
+      'config/scripts/native-build/macos/build-notification-status-macos.mjs',
+      '--single-arch',
+      '--bundle-id',
+      'com.stablyai.orca.plane-dev'
+    ])
   })
 })
 

@@ -467,6 +467,21 @@ function rollbackProdBundle(channelConfig) {
   verifyPackagedApp(channelConfig.installAppPath, REPO_ROOT)
 }
 
+export function buildMacNativeHelperArgs(channelConfig) {
+  return [
+    ['config/scripts/native-build/macos/build-computer-macos.mjs', '--single-arch'],
+    ['config/scripts/native-build/macos/build-keyboard-layout-macos.mjs', '--single-arch'],
+    [
+      'config/scripts/native-build/macos/build-notification-status-macos.mjs',
+      '--single-arch',
+      '--bundle-id',
+      channelConfig.appId
+    ],
+    ['config/scripts/native-build/macos/build-process-footprint-macos.mjs', '--single-arch'],
+    ['config/scripts/native-build/macos/build-socket-owner-macos.mjs', '--single-arch']
+  ]
+}
+
 export function main(argv = process.argv.slice(2), env = process.env) {
   const startedAt = performance.now()
   const options = parsePersonalBuildArgs(argv, env)
@@ -544,17 +559,7 @@ export function main(argv = process.argv.slice(2), env = process.env) {
   }
   const buildEnv = mergeEnv(process.env, plan.builderEnv)
   runChecked('pnpm', ['run', 'build:desktop'], { cwd: REPO_ROOT, env: buildEnv })
-  for (const helperArgs of [
-    ['config/scripts/native-build/macos/build-computer-macos.mjs', '--single-arch'],
-    ['config/scripts/native-build/macos/build-keyboard-layout-macos.mjs', '--single-arch'],
-    [
-      'config/scripts/native-build/macos/build-notification-status-macos.mjs',
-      '--single-arch',
-      '--bundle-id',
-      channelConfig.appId
-    ],
-    ['config/scripts/native-build/macos/build-process-footprint-macos.mjs', '--single-arch']
-  ]) {
+  for (const helperArgs of buildMacNativeHelperArgs(channelConfig)) {
     runChecked(process.execPath, helperArgs, { cwd: REPO_ROOT, env: buildEnv })
   }
   runChecked('pnpm', ['run', 'ensure:electron-runtime'], { cwd: REPO_ROOT, env: buildEnv })

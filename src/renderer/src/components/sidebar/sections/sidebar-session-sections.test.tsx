@@ -11,7 +11,7 @@ import { acceptedAgentStatuses } from '@/store/slices/agent-status/status-owners
 import { EMPTY_SIDEBAR_SESSION_SECTIONS } from '../../../../../shared/sidebar-sections/session-section-normalization'
 import { filterUnassignedSessionIds } from '../../../../../shared/sidebar-sections/session-section-selectors'
 import { SIDEBAR_SESSION_SECTIONS_GROUP_KEY } from '../../../../../shared/sidebar-sections/session-section-types'
-import { structuredAgentSessionPaneKey } from '../../../../../shared/agent-session/view/structured-agent-session-projection'
+import { chatPaneKey } from '../../../../../shared/agent-session/view/structured-agent-session-projection'
 import type { PublicKnownRuntimeEnvironment } from '../../../../../shared/remote-runtime/host-catalog/runtime-environments'
 import type { Repo } from '../../../../../shared/repository/repo-types'
 import type { Tab } from '../../../../../shared/workspace-layout/tab-groups/tab-types'
@@ -309,7 +309,7 @@ describe('SidebarSessionSectionsPanel and dialogs', () => {
     expect(useAppStore.getState().tabsByWorktree['wt-local']).toHaveLength(1)
   })
 
-  it('exposes Move to section and drag on a worktree agent row even when 0 sections exist, and hides assigned rows from the card', () => {
+  it('exposes Move to section and drag on a worktree agent row even when 0 sections exist, and hides assigned rows from the card', async () => {
     const worktree = makeWorktree({ id: `${TEST_REPO.id}::/multi`, repoId: TEST_REPO.id })
     const tabA: Tab = {
       id: 'agent-tab-a',
@@ -339,8 +339,8 @@ describe('SidebarSessionSectionsPanel and dialogs', () => {
       sortOrder: 1,
       createdAt: 2
     }
-    const paneKeyA = structuredAgentSessionPaneKey(tabA.id, tabA.entityId)
-    const paneKeyB = structuredAgentSessionPaneKey(tabB.id, tabB.entityId)
+    const paneKeyA = chatPaneKey(tabA.entityId)
+    const paneKeyB = chatPaneKey(tabB.entityId)
     seedWorktreeAgentExpansionStateForTests(worktree.id, {
       expandedLineageParents: new Set(),
       expandedIdleChildGroups: new Set(),
@@ -394,7 +394,7 @@ describe('SidebarSessionSectionsPanel and dialogs', () => {
     expect(agentRows).toHaveLength(2)
     expect(agentRows[0].getAttribute('draggable')).toBe('true')
     fireEvent.contextMenu(agentRows[0].querySelector('.agent-disclosure-row span')!)
-    const menu = within(screen.getByRole('menu'))
+    const menu = within(await screen.findByRole('menu'))
     expect(menu.getByRole('menuitem', { name: 'Move to section' })).toBeTruthy()
 
     // Assigning only session A moves it into the custom section while leaving session B on the worktree card.

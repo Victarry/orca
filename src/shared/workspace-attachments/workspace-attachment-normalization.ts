@@ -2,6 +2,7 @@ import {
   normalizeWorkspaceAttachmentOrigins,
   mergeWorkspaceAttachmentOrigins
 } from './workspace-attachment-origins'
+import { collapseAttachmentIdentityGroup } from './workspace-attachment-collapse'
 import type { WorkspaceAttachment, WorkspaceLinkedItem } from '../worktree/types'
 import {
   getTaskSourceCacheScope,
@@ -19,32 +20,67 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
+function pickNonEmpty<K extends string>(
+  raw: Record<string, unknown>,
+  keys: readonly K[]
+): Partial<Record<K, string>> {
+  const picked: Partial<Record<K, string>> = {}
+  for (const key of keys) {
+    const val = nonEmpty(raw[key])
+    if (val) {
+      picked[key] = val
+    }
+  }
+  return picked
+}
+
+const OPTIONAL_TEXT_FIELDS = [
+  'title',
+  'url',
+  'repoId',
+  'linearIdentifier',
+  'jiraIdentifier',
+  'planeIdentifier',
+  'linearWorkspaceId',
+  'linearOrganizationUrlKey'
+] as const
+
+const ATTACHMENT_PROVIDERS: ReadonlySet<unknown> = new Set([
+  'github',
+  'gitlab',
+  'linear',
+  'jira',
+  'plane',
+  'bitbucket',
+  'azure-devops',
+  'gitea'
+])
+
+function isAttachmentProvider(value: unknown): value is WorkspaceAttachment['provider'] {
+  return ATTACHMENT_PROVIDERS.has(value)
+}
+
+function isKeyedIssueProvider(provider: WorkspaceAttachment['provider']): boolean {
+  return provider === 'linear' || provider === 'jira' || provider === 'plane'
+}
+
 export function normalizeWorkspaceAttachment(value: unknown): WorkspaceAttachment | null {
   if (!isRecord(value)) {
     return null
   }
   const raw = value
   const provider = raw.provider
-  if (
-    provider !== 'github' &&
-    provider !== 'gitlab' &&
-    provider !== 'linear' &&
-    provider !== 'jira' &&
-    provider !== 'plane' &&
-    provider !== 'bitbucket' &&
-    provider !== 'azure-devops' &&
-    provider !== 'gitea'
-  ) {
+  if (!isAttachmentProvider(provider)) {
     return null
   }
   const type = raw.type
   if (type !== 'issue' && type !== 'pr' && type !== 'mr') {
     return null
   }
-  if ((provider === 'linear' || provider === 'jira' || provider === 'plane') && type !== 'issue') {
-    return null
-  }
-  if (type === 'mr' && provider !== 'gitlab') {
+  if (
+    (isKeyedIssueProvider(provider) && type !== 'issue') ||
+    (type === 'mr' && provider !== 'gitlab')
+  ) {
     return null
   }
   if (typeof raw.number !== 'number' || !Number.isSafeInteger(raw.number) || raw.number < 0) {
@@ -55,10 +91,7 @@ export function normalizeWorkspaceAttachment(value: unknown): WorkspaceAttachmen
     nonEmpty(raw.linearIdentifier) ??
     nonEmpty(raw.jiraIdentifier) ??
     nonEmpty(raw.planeIdentifier)
-  if (
-    raw.number === 0 &&
-    (!identifier || (provider !== 'linear' && provider !== 'jira' && provider !== 'plane'))
-  ) {
+  if (raw.number === 0 && (!identifier || !isKeyedIssueProvider(provider))) {
     return null
   }
   if (raw.url !== undefined) {
@@ -76,21 +109,10 @@ export function normalizeWorkspaceAttachment(value: unknown): WorkspaceAttachmen
     type,
     number: raw.number,
     ...(identifier ? { identifier } : {}),
-    ...(nonEmpty(raw.title) ? { title: nonEmpty(raw.title) } : {}),
-    ...(nonEmpty(raw.url) ? { url: nonEmpty(raw.url) } : {}),
     ...(raw.origins !== undefined
       ? { origins: normalizeWorkspaceAttachmentOrigins(raw.origins) }
       : {}),
-    ...(nonEmpty(raw.repoId) ? { repoId: nonEmpty(raw.repoId) } : {}),
-    ...(nonEmpty(raw.linearIdentifier) ? { linearIdentifier: nonEmpty(raw.linearIdentifier) } : {}),
-    ...(nonEmpty(raw.jiraIdentifier) ? { jiraIdentifier: nonEmpty(raw.jiraIdentifier) } : {}),
-    ...(nonEmpty(raw.planeIdentifier) ? { planeIdentifier: nonEmpty(raw.planeIdentifier) } : {}),
-    ...(nonEmpty(raw.linearWorkspaceId)
-      ? { linearWorkspaceId: nonEmpty(raw.linearWorkspaceId) }
-      : {}),
-    ...(nonEmpty(raw.linearOrganizationUrlKey)
-      ? { linearOrganizationUrlKey: nonEmpty(raw.linearOrganizationUrlKey) }
-      : {})
+    ...pickNonEmpty(raw, OPTIONAL_TEXT_FIELDS)
   }
   const context = normalizeStoredTaskSourceContext(raw.taskSourceContext)
   const linkedItem = normalizeWorkspaceLinkedItem({
@@ -114,7 +136,7 @@ function attachmentIdentity(item: WorkspaceAttachment): string {
   return JSON.stringify([
     item.provider,
     item.type,
-    item.provider === 'linear' || item.provider === 'jira' || item.provider === 'plane'
+    isKeyedIssueProvider(item.provider)
       ? (item.identifier ??
         item.linearIdentifier ??
         item.jiraIdentifier ??
@@ -204,69 +226,13 @@ export function normalizeWorkspaceAttachments(value: unknown): WorkspaceAttachme
   }
   const retained = new Set<WorkspaceAttachment>()
   for (const group of groups.values()) {
-    for (const item of group.length === 1 ? group : collapseAttachmentIdentityGroup(group)) {
+    for (const item of group.length === 1
+      ? group
+      : collapseAttachmentIdentityGroup(group, absorbsWorkspaceAttachment)) {
       retained.add(item)
     }
   }
   return normalized.filter((item) => retained.has(item))
-}
-
-function collapseAttachmentIdentityGroup(normalized: WorkspaceAttachment[]): WorkspaceAttachment[] {
-  while (true) {
-    const absorbers = new Map<WorkspaceAttachment, WorkspaceAttachment>()
-    for (const item of normalized) {
-      const richer = normalized.filter(
-        (candidate) => candidate !== item && absorbsWorkspaceAttachment(candidate, item)
-      )
-      if (richer.length === 1) {
-        absorbers.set(item, richer[0])
-      }
-    }
-    // Mutual absorbers would erase each other, so keep every member of a cycle.
-    const cyclic = [...absorbers.keys()].filter((item) => absorberChain(absorbers, item).cyclic)
-    for (const item of cyclic) {
-      absorbers.delete(item)
-    }
-    if (absorbers.size === 0) {
-      return normalized
-    }
-    // Fold chain tails first so absorbed data reaches the final survivor, nearer links winning.
-    const removed = [...absorbers]
-      .map(([candidate, enriched]) => ({
-        candidate,
-        enriched,
-        depth: absorberChain(absorbers, candidate).depth
-      }))
-      .sort((a, b) => b.depth - a.depth)
-    for (const { candidate, enriched } of removed) {
-      Object.assign(enriched, {
-        ...candidate,
-        ...enriched,
-        ...(candidate.origins || enriched.origins
-          ? { origins: mergeWorkspaceAttachmentOrigins(candidate.origins, enriched.origins) }
-          : {})
-      })
-    }
-    normalized = normalized.filter((item) => !absorbers.has(item))
-  }
-}
-
-function absorberChain(
-  absorbers: Map<WorkspaceAttachment, WorkspaceAttachment>,
-  item: WorkspaceAttachment
-): { depth: number; cyclic: boolean } {
-  const seen = new Set<WorkspaceAttachment>([item])
-  let current = absorbers.get(item)
-  let depth = 1
-  while (current && absorbers.has(current)) {
-    if (seen.has(current)) {
-      return { depth, cyclic: current === item }
-    }
-    seen.add(current)
-    current = absorbers.get(current)
-    depth++
-  }
-  return { depth, cyclic: false }
 }
 
 function absorbsWorkspaceAttachment(rich: WorkspaceAttachment, item: WorkspaceAttachment): boolean {

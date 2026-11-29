@@ -2,24 +2,31 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
+import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import { getDataFile } from '../persistence/loading-store/user-data-path'
 
-const IssueSnapshotSchema = z.object({
-  stateId: z.string(),
-  stateName: z.string(),
-  assigneeIds: z.array(z.string()).default([]),
-  updatedAt: z.string(),
-  seenCommentIds: z.array(z.string()).default([])
-})
+const IssueSnapshotSchema = lazyZodSchema(() =>
+  z.object({
+    stateId: z.string(),
+    stateName: z.string(),
+    assigneeIds: z.array(z.string()).default([]),
+    updatedAt: z.string(),
+    seenCommentIds: z.array(z.string()).default([])
+  })
+)
 
-const SiteStateSchema = z.object({
-  seededAt: z.number().optional(),
-  issues: z.record(z.string(), IssueSnapshotSchema).default({})
-})
+const SiteStateSchema = lazyZodSchema(() =>
+  z.object({
+    seededAt: z.number().optional(),
+    issues: z.record(z.string(), IssueSnapshotSchema).default({})
+  })
+)
 
-const PlaneTriggerStateSchema = z.object({
-  sites: z.record(z.string(), SiteStateSchema).default({})
-})
+const PlaneTriggerStateSchema = lazyZodSchema(() =>
+  z.object({
+    sites: z.record(z.string(), SiteStateSchema).default({})
+  })
+)
 
 export type PlaneIssueSnapshot = z.infer<typeof IssueSnapshotSchema>
 export type PlaneSiteTriggerState = z.infer<typeof SiteStateSchema>
