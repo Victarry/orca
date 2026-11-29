@@ -44,7 +44,7 @@ git merge --ff-only personal/v1.4.280
 
 ### 1.3 向个人远端 `origin` 推送参考命令（按需手动执行）
 
-> 本地维护脚本与本任务均**不会**自动执行 `git push`。确认验证通过后，可手动备份到 `origin`：
+> 本地维护脚本默认**不会**自动执行 `git push`。`personal/main` 可在人工确认验证通过后手动推送备份到 `origin`（当前 `personal/main` 已手动同步过 `origin/personal/main`）：
 
 ```bash
 cd /Users/user/Projects/Cowork/.worktrees/orca-plane-native
@@ -65,11 +65,11 @@ git push origin personal/v1.4.280
 1. **核心业务逻辑独立成文件/目录**：
    - 自建 Plane 集成集中在 `src/shared/plane/`、`src/main/plane/`、`src/main/ipc/plane/`、`src/main/runtime/rpc/methods/integrations/plane/`、`src/cli/plane/`。
    - 自用身份与隔离策略集中在 `src/shared/app-lifecycle/identity/personal-dev-identity.ts`、`src/main/startup/profile-startup/personal-dev-user-data.ts`、`src/main/updater/local-build-auto-update-policy.ts`。
-   - 一键本机构建脚本独立在 `scripts/personal-build-mac.mjs` 与 `tests/tools/personal-build-mac.test.mjs`。
+   - 一键本机构建脚本独立在 `scripts/personal-build-mac.mjs`、`scripts/personal-build-mac-staged.mjs` 与 `tests/tools/personal-build-mac.test.mjs`。
 2. **上游热文件只做「极薄」钩子调用**：
    - `src/main/startup/configure-process.ts` 仅插入 1 行 `applyPersonalDevUserDataPath(app)`。
    - `src/main/updater/` 各生命周期类仅在入口处加 1 行 `isCurrentBuildAutoUpdateDisabled()`，绝不改写官方 release/rc/hourly/daily 更新状态机。
-   - `config/electron-builder.config.cjs` 所有 Dev 身份覆盖均由 `ORCA_PERSONAL_DEV === '1' && !isMacRelease && !isWinDevChannel` 门控，官方构建路径 100% 零改动。
+   - `config/electron-builder.config.cjs` 所有 Dev 身份覆盖均由 `ORCA_PERSONAL_DEV === '1' && !isMacRelease && !isWinDevChannel` 门控；本地持久证书批处理加速仅在 `!isMacRelease && CSC_NAME`（非 `-`）时复用 `sign-mac-app.mjs` 并设置 `mac.timestamp = 'none'`，官方 release/dev-channel 构建路径 100% 零改动。
 3. **遵守仓库门禁与 Ratchets**：
    - `.ts` 文件保持 ≤ 300 有效行（`.mjs` ≤ 600 行），不在 `src/main/` 热路径新增同步 FS 调用，不使用未声明 rationale 的类型断言。
    - 每次提交前运行 `pnpm check:changed --base=<upstream-base>` 保证 0 违规。
@@ -99,6 +99,12 @@ security find-identity -v -p codesigning
 
 > 之后运行 `scripts/personal-build-mac.mjs` 无需额外传参即可自动使用该证书；如需临时切换其他证书或强制 ad-hoc，可传 `--sign-identity "<名称>"`、`--sign-identity -` 或设置环境变量 `ORCA_PERSONAL_SIGN_IDENTITY`。
 
+### 3.1 本地证书批处理签名提速原理
+
+- 此前在 `!isMacRelease` 且启用 `CSC_NAME="Orca Personal Local Sign"` 时，`config/electron-builder.config.cjs` 未启用 `sign-mac-app.mjs` 自定义签名器，导致回落到 `@electron/osx-sign` 默认逐文件模式（`batchCodesignCalls: false`）且每个文件默认附加 `--timestamp` 请求 Apple 远程 TSA，880+ 个二进制/资源文件串行签名耗时约 **15 分钟**。
+- 现已在 `config/electron-builder.config.cjs` 中为本地持久证书（`!isMacRelease && CSC_NAME` 且不为 `-`）复用 `config/scripts/desktop-distribution/macos/sign-mac-app.mjs`（启用 `batchCodesignCalls: true` 按签名层级合并 `codesign` 调用），并设置 `mac.timestamp = 'none'` 跳过本地自签证书不必要的 Apple TSA 远程请求，同时完整保留 `entitlements.mac.plist`、`serve-sim` 辅助 entitlements 以及嵌套 Helper / `Orca Agents.app` / `Orca Computer Use.app` 的签名完整性。
+- 实测本机 Dev 构建的签名阶段已从约 **15 分钟**降至 **18.6 秒**（`codesign -dvv` 显示 `Authority=Orca Personal Local Sign`，`codesign --verify --deep --strict --verbose=2` 退出码 0）。
+
 ---
 
 ## 4. 一键构建、安装与回滚脚本用法
@@ -126,8 +132,13 @@ node scripts/personal-build-mac.mjs --channel dev --install
 # 跳过快速回归单测以加速迭代构建
 node scripts/personal-build-mac.mjs --channel dev --install --skip-tests
 
-# 构建并安装正式自用版到 /Applications/Orca.app
-# （会强制检查 /Applications/Orca.app 未运行；先用 ditto 备份旧版到 /Applications/Orca.prev.app 再原子替换）
+# 最小断连窗口升级正式版两步法（推荐，见 4.1.1）：
+# Step 1：正式版正常运行期间后台编译、批处理签名并暂存到 dist/mac-arm64/Orca.app
+node scripts/personal-build-mac.mjs --channel prod
+# Step 2：手动退出 /Applications/Orca.app 后约 7~10 秒完成校验、备份与原子替换
+node scripts/personal-build-mac.mjs --channel prod --install-only
+
+# 一步式构建并安装正式自用版到 /Applications/Orca.app（要求全程保持 Orca.app 未运行）
 node scripts/personal-build-mac.mjs --channel prod --install
 
 # 正式版异常时一键原子回滚（仅限 --channel prod，同样强制检查 Orca.app 未运行）
@@ -136,6 +147,29 @@ node scripts/personal-build-mac.mjs --channel prod --rollback
 # 通过 pnpm 入口调用
 pnpm run build:mac:personal -- --channel dev --dry-run
 ```
+
+#### 4.1.1 最小断连窗口升级正式版两步法（`--install-only`）
+
+日常升级 `/Applications/Orca.app` 时无需在编译打包期间关闭正式版，推荐使用两步法把停机窗口压缩到 ~10 秒：
+
+1. **Step 1（后台编译签名，不碰 `/Applications/Orca.app`）**：
+   ```bash
+   node scripts/personal-build-mac.mjs --channel prod
+   ```
+   - 在 `/Applications/Orca.app` 正常运行期间执行快速回归单测、构建桌面产物与单架构原生助手、使用本地持久证书批处理签名并暂存到 `dist/mac-arm64/Orca.app`（及 `dist/orca-macos-arm64.dmg`）。
+   - 可随时用 `node scripts/personal-build-mac.mjs --channel prod --install-only --dry-run` 预演安装步骤并检查暂存包状态。
+2. **Step 2（退出正式版后 ~10 秒原子替换）**：
+   - 手动退出 `/Applications/Orca.app`（脚本绝不强杀运行中的实例）。
+   - 执行：
+     ```bash
+     node scripts/personal-build-mac.mjs --channel prod --install-only
+     ```
+   - 脚本跳过编译/单测/打包，依次执行严格前置校验：
+     1. 校验 `dist/mac-arm64/Orca.app` 存在；
+     2. 校验 `Contents/Info.plist` 的 `CFBundleIdentifier` 与目标 channel 严格匹配（严防 Dev/Prod 混装）；
+     3. 校验 `Contents/Resources/orca-local-build.json` 存在且 `platform`、`architecture`、channel 与当前 `HEAD` commit 匹配（如确需安装旧 commit 的暂存包，可显式加 `--allow-commit-mismatch`）；
+     4. 校验 `codesign --verify --deep --strict` 通过；
+   - 通过后检查 `/Applications/Orca.app` 未运行 → `ditto` 备份旧版到 `/Applications/Orca.prev.app` → `ditto` 原子替换 `/Applications/Orca.app` → 安装后 `codesign --verify --strict` + 内置 CLI 烟测。实测纯安装阶段仅需约 **7~10 秒**。
 
 ### 4.2 双通道隔离与安全机制一览
 
@@ -212,8 +246,7 @@ pnpm run build:mac:personal -- --channel dev --dry-run
 5. **安全边界核验**：
    - `/Applications/Orca.app` 修改时间维持 `Nov 25 21:11:22 2026` 且 `codesign --verify --strict` 完好，全程未停止/覆盖/重启；
    - 原始仓库 `/Users/user/Projects/Cowork/orca` 保持干净且停在 `release/v1.4.274`；
-   - Worktree `/Users/user/Projects/Cowork/.worktrees/orca-plane-native` 保持干净且停在 `personal/main`；
-   - 未执行 `git push`，未打印或泄漏任何密钥/Token。
+   - Worktree `/Users/user/Projects/Cowork/.worktrees/orca-plane-native` 保持干净且停在 `personal/main`（后续由用户按需手动推送至 `origin/personal/main`）；脚本全程不自动执行 `git push`，未打印或泄漏任何密钥/Token。
 
 ---
 
@@ -221,7 +254,9 @@ pnpm run build:mac:personal -- --channel dev --dry-run
 
 现在无需退出正在运行的 `/Applications/Orca.app`，也无需手敲 `--user-data-dir`，直接即可体验双开隔离：
 
-1. **直接双击打开** Finder 中的 **`/Applications/Orca Plane Dev.app`**（或在外部终端执行 `open "/Applications/Orca Plane Dev.app"`）。
+1. **直接双击打开** Finder 中的 **`/Applications/Orca Plane Dev.app`**（或在任意终端——包括正式版 Orca 内置终端——直接执行 `open -a "/Applications/Orca Plane Dev.app"`）：
+   - `personal-dev-user-data.ts` 会自动忽略指向正式版默认目录 `~/Library/Application Support/orca` 的 `ORCA_USER_DATA_PATH`，以及从父正式版 Orca 终端/会话继承的 `ORCA_USER_DATA_PATH`，不再误撞正式版单实例锁；
+   - 如确需为 Dev 指定自定义隔离目录，可显式传入 `--user-data-dir=<path>`、专用环境变量 `ORCA_PERSONAL_DEV_USER_DATA_PATH=<path>`，或在外部普通终端中传入指向非默认目录的 `ORCA_USER_DATA_PATH=<path>`。
 2. **确认与日常版同屏双开互不干扰**：
    - `/Applications/Orca.app` 保持正常运行不掉线；
    - `/Applications/Orca Plane Dev.app` 独立打开窗口，数据落在 `~/Library/Application Support/orca-plane-dev`，Bot 落在 `~/Library/Application Support/orca-plane-dev/bots`，不触碰 `~/.orca/bots`。
