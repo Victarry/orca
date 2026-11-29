@@ -60,8 +60,10 @@ const COMMAND_SCOPED_FLAG_HELP: Record<string, Record<string, string>> = {
     path: '--path <folder>        Source folder of exactly one installed unpacked extension'
   },
   'reference add': {
-    url: '--url <url-or-jira-key> Full review/issue URL or Jira key; use positionals or repeated --url',
-    'reference-site': '--reference-site <id> Jira site for bare keys; see orca jira connection'
+    url: '--url <url-or-issue-key> Full review/issue URL or Jira/Plane key; use positionals or repeated --url',
+    'reference-site':
+      '--reference-site <id> Jira or Plane site for bare keys; see orca jira/plane connection',
+    provider: '--provider jira|plane Disambiguate bare issue keys or browse URLs'
   },
   'reference remove': {
     url: '--url <url>            Full review or issue URL; pass all URLs positionally or all as repeated --url',
@@ -93,8 +95,10 @@ const COMMAND_SCOPED_FLAG_HELP: Record<string, Record<string, string>> = {
   'worktree create': {
     branch: '--branch <name>        Git branch name to use instead of the prefixed default',
     reference:
-      '--reference <url-or-jira-key> Attach an issue/review URL or Jira key; repeat for several',
-    'reference-site': '--reference-site <id> Jira site for bare keys; see orca jira connection',
+      '--reference <url-or-issue-key> Attach an issue/review URL or Jira/Plane key; repeat for several',
+    'reference-site':
+      '--reference-site <id> Jira or Plane site for bare keys; see orca jira/plane connection',
+    'reference-provider': '--reference-provider jira|plane Disambiguate bare issue keys',
     pr: '--pr <number>          Linked GitHub pull request number',
     'gitlab-issue': '--gitlab-issue <number|url> Linked GitLab issue in the source project',
     'gitlab-mr': '--gitlab-mr <number|url> Linked GitLab merge request in the source project'

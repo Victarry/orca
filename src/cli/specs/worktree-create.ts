@@ -25,6 +25,7 @@ export const WORKTREE_CREATE_COMMAND_SPEC: CommandSpec = {
     'branch',
     'reference',
     'reference-site',
+    'reference-provider',
     'issue',
     'pr',
     'linear-issue',

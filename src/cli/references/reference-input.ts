@@ -6,6 +6,7 @@ import {
   JIRA_ISSUE_KEY_PATTERN,
   parseJiraIssueUrl
 } from '../../shared/jira/jira-issue-url'
+import { PLANE_ISSUE_KEY_PATTERN } from '../../shared/plane/plane-issue-url'
 import { WORKTREE_LINKED_ITEMS_DELTA_RUNTIME_CAPABILITY } from '../../shared/workspace-attachments/workspace-attachment-capabilities'
 import {
   getWorkspaceReferenceIdentity,
@@ -17,8 +18,14 @@ import type { RuntimeClient } from '../runtime/client'
 import { RuntimeClientError } from '../runtime/connection/types'
 import { getOptionalStringFlag, getRepeatedStringFlag } from '../arguments/flags'
 import { resolveJiraTarget } from '../jira/jira-target'
+import {
+  parseReferenceProviderFlag,
+  readPlaneSitesSafe,
+  tryResolvePlaneBareKey,
+  tryResolvePlaneUrlAttachment
+} from '../plane/plane-reference-resolution'
 
-type ReferenceInput = { key: string } | { item: WorkspaceAttachment }
+type ReferenceInput = { key: string } | { rawUrl: string; item: WorkspaceAttachment }
 
 export function parseReferenceUrls(urls: string[]): WorkspaceAttachment[] {
   try {
@@ -35,10 +42,101 @@ export function parseReferenceUrls(urls: string[]): WorkspaceAttachment[] {
 }
 
 export function parseReferenceInputs(values: string[]): ReferenceInput[] {
-  return values.map((value) =>
-    JIRA_ISSUE_KEY_PATTERN.test(value.trim())
-      ? { key: value.trim().toUpperCase() }
-      : { item: parseReferenceUrls([value])[0] }
+  return values.map((value) => {
+    const trimmed = value.trim()
+    if (JIRA_ISSUE_KEY_PATTERN.test(trimmed) || PLANE_ISSUE_KEY_PATTERN.test(trimmed)) {
+      return { key: trimmed.toUpperCase() }
+    }
+    return { rawUrl: trimmed, item: parseReferenceUrls([trimmed])[0] }
+  })
+}
+
+async function resolveBareJiraKey(
+  context: HandlerContext,
+  key: string
+): Promise<WorkspaceAttachment> {
+  const target = await resolveJiraTarget(context, key, { siteFlag: 'reference-site' })
+  const { result: issue } = await context.client.call<JiraIssue | null>('jira.lookupIssueSummary', {
+    key,
+    siteId: target.siteId
+  })
+  const parsed = parseJiraIssueUrl(issue?.url ?? '')
+  if (
+    !issue ||
+    !parsed ||
+    !isResolvedJiraIssueMatch(parsed, target.site, issue) ||
+    parsed.issueKey !== key ||
+    !issue.title.trim()
+  ) {
+    throw new RuntimeClientError(
+      'jira_issue_unavailable',
+      `Jira did not return issue ${key} with a title on the selected site.`
+    )
+  }
+  return { ...parseReferenceUrls([issue.url])[0], title: issue.title }
+}
+
+async function resolveBareIssueKey(
+  context: HandlerContext,
+  key: string,
+  providerChoice: 'plane' | 'jira' | undefined,
+  explicitSiteId: string | undefined
+): Promise<WorkspaceAttachment> {
+  if (providerChoice === 'plane') {
+    const plane = await tryResolvePlaneBareKey(context, key, explicitSiteId)
+    if (!plane) {
+      throw new RuntimeClientError(
+        'plane_issue_unavailable',
+        `Plane did not return issue ${key} on the selected site.`
+      )
+    }
+    return plane.attachment
+  }
+  if (providerChoice === 'jira') {
+    return resolveBareJiraKey(context, key)
+  }
+
+  const planeSites = await readPlaneSitesSafe(context)
+  const explicitIsPlaneSite =
+    explicitSiteId !== undefined && planeSites.some((site) => site.id === explicitSiteId)
+  if (explicitIsPlaneSite) {
+    const plane = await tryResolvePlaneBareKey(context, key, explicitSiteId)
+    if (!plane) {
+      throw new RuntimeClientError(
+        'plane_issue_unavailable',
+        `Plane did not return issue ${key} on site ${explicitSiteId}.`
+      )
+    }
+    return plane.attachment
+  }
+
+  const planeMatch = planeSites.length > 0 ? await tryResolvePlaneBareKey(context, key) : null
+  let jiraMatch: WorkspaceAttachment | null = null
+  let jiraError: unknown
+  try {
+    jiraMatch = await resolveBareJiraKey(context, key)
+  } catch (error) {
+    jiraError = error
+  }
+
+  if (planeMatch && jiraMatch) {
+    throw new RuntimeClientError(
+      'invalid_argument',
+      `Issue key ${key} exists in both Plane and Jira. Specify --provider plane|jira or --reference-site <id>.`
+    )
+  }
+  if (planeMatch) {
+    return planeMatch.attachment
+  }
+  if (jiraMatch) {
+    return jiraMatch
+  }
+  if (jiraError) {
+    throw jiraError
+  }
+  throw new RuntimeClientError(
+    'invalid_argument',
+    `Could not resolve ${key} on any connected Jira or Plane site.`
   )
 }
 
@@ -46,44 +144,29 @@ export async function resolveReferenceInputs(
   context: HandlerContext,
   inputs: ReferenceInput[]
 ): Promise<WorkspaceAttachment[]> {
-  getOptionalStringFlag(context.flags, 'reference-site')
-  const firstKey = inputs.find((input) => 'key' in input)
-  const target =
-    firstKey && 'key' in firstKey
-      ? await resolveJiraTarget(context, firstKey.key, { siteFlag: 'reference-site' })
-      : undefined
+  const explicitSiteId = getOptionalStringFlag(context.flags, 'reference-site')?.trim()
+  const providerChoice = parseReferenceProviderFlag(
+    getOptionalStringFlag(context.flags, 'provider') ??
+      getOptionalStringFlag(context.flags, 'reference-provider')
+  )
   const resolvedKeys = new Map<string, WorkspaceAttachment>()
   const references = new Map<string, WorkspaceAttachment>()
   for (const input of inputs) {
     let item: WorkspaceAttachment
     if ('item' in input) {
-      item = input.item
+      const planeEnriched = await tryResolvePlaneUrlAttachment(
+        context,
+        input.rawUrl,
+        providerChoice,
+        explicitSiteId
+      )
+      item = planeEnriched ?? input.item
     } else {
       const cached = resolvedKeys.get(input.key)
       if (cached) {
         item = cached
       } else {
-        if (!target) {
-          throw new RuntimeClientError('invalid_argument', 'No Jira site selected for issue keys.')
-        }
-        const { result: issue } = await context.client.call<JiraIssue | null>(
-          'jira.lookupIssueSummary',
-          { key: input.key, siteId: target.siteId }
-        )
-        const parsed = parseJiraIssueUrl(issue?.url ?? '')
-        if (
-          !issue ||
-          !parsed ||
-          !isResolvedJiraIssueMatch(parsed, target.site, issue) ||
-          parsed.issueKey !== input.key ||
-          !issue.title.trim()
-        ) {
-          throw new RuntimeClientError(
-            'jira_issue_unavailable',
-            `Jira did not return issue ${input.key} with a title on the selected site.`
-          )
-        }
-        item = { ...parseReferenceUrls([issue.url])[0], title: issue.title }
+        item = await resolveBareIssueKey(context, input.key, providerChoice, explicitSiteId)
         resolvedKeys.set(input.key, item)
       }
     }
@@ -107,8 +190,11 @@ export function getCreateReferenceInputs(
   flags: Map<string, string | boolean>
 ): ReferenceInput[] | undefined {
   if (!flags.has('reference')) {
-    if (flags.has('reference-site')) {
-      throw new RuntimeClientError('invalid_argument', '--reference-site requires --reference.')
+    if (flags.has('reference-site') || flags.has('reference-provider')) {
+      throw new RuntimeClientError(
+        'invalid_argument',
+        '--reference-site and --reference-provider require --reference.'
+      )
     }
     return undefined
   }
@@ -122,9 +208,10 @@ export function getCreateReferenceInputs(
   if (urls.length === 0) {
     throw new RuntimeClientError(
       'invalid_argument',
-      '--reference requires a full issue or review URL, or a Jira issue key.'
+      '--reference requires a full issue or review URL, or a Jira/Plane issue key.'
     )
   }
   getOptionalStringFlag(flags, 'reference-site')
+  parseReferenceProviderFlag(getOptionalStringFlag(flags, 'reference-provider'))
   return parseReferenceInputs(urls)
 }

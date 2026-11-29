@@ -22,6 +22,7 @@ import {
   parseReferenceUrls,
   resolveReferenceInputs
 } from './reference-input'
+import { resolvePlaneFindQuery } from '../plane/plane-reference-resolution'
 import { RuntimeClientError } from '../runtime/connection/types'
 import type { RuntimeRpcSuccess } from '../../shared/remote-runtime/rpc/runtime-rpc-envelope'
 
@@ -176,15 +177,16 @@ export const REFERENCE_HANDLERS: Record<string, CommandHandler> = {
   'reference add': (context) => mutateReferences(context, 'add'),
   'reference remove': (context) => mutateReferences(context, 'remove'),
   'reference find': async (context) => {
-    const query = getRequiredStringFlag(context.flags, 'query')
+    const rawQuery = getRequiredStringFlag(context.flags, 'query')
     try {
-      parseWorkspaceReferenceQuery(query)
+      parseWorkspaceReferenceQuery(rawQuery)
     } catch (error) {
       throw new RuntimeClientError(
         'invalid_argument',
         error instanceof Error ? error.message : 'Invalid reference query.'
       )
     }
+    const query = await resolvePlaneFindQuery(context, rawQuery)
     const target = workspaceTarget(context, false)
     const repo = getOptionalStringFlag(context.flags, 'repo')
     if (target.worktree && repo) {
