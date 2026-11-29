@@ -177,15 +177,23 @@ pnpm run build:mac:personal -- --channel dev --dry-run
    - 补齐 `personal-dev-user-data.test.ts`、`metadata.test.ts` 与 `bot-home.test.ts` 隔离测试
 3. `11b95c46dd` — `feat(scripts): add one-click personal macOS build, install, and rollback script`
    - 新增 `scripts/personal-build-mac.mjs`、注册 `package.json` `build:mac:personal`、补齐 `tests/tools/personal-build-mac.test.mjs`（13 条用例）
-4. 本提交 — `docs: add personal fork maintenance guide and delivery summary`（`docs/personal-fork-maintenance.md`）
+4. `c241fe7462` — `docs: add personal fork maintenance guide and delivery summary`（`docs/personal-fork-maintenance.md`）
+5. `75eabab7d7` — `feat(plane): add independent plane-issue toggle to worktree card display and show menus`
+   - 完整参照 `'jira-issue'` 接入独立卡片属性 `'plane-issue'`（`WorktreeCardProperty`、`card-properties.ts`、`workspace-view-options.ts`、`workspace-card-facts.ts`、`persisted-ui-state-types.ts`、`wsl-move-ui-dispositions.ts`、`ui-state-schema-parity-checks.ts`）
+   - 在 `normalize-loaded-ui-state.ts` 增加 `_planeIssueWorktreeCardPropertyDefaulted` 一次性回填迁移，升级已有 profile 默认勾选且尊重后续显式取消勾选
+   - 在侧栏卡片控制器/详情/模板/菜单（`use-worktree-card-controller.ts`、`use-worktree-card-secondary-details.ts`、`worktree-card-details-items.tsx`、`build-workspace-card-facts.ts`、`default-workspace-card.json`、`sidebar-workspace-option-items.ts`、`activity-thread-hover-card.tsx`）与移动端 `workspace-option-controls-copy.ts`、全部 11 套桌面端与 11 套移动端 locale 完成独立开关与本地化补齐
+   - 补齐 `card-properties.test.ts`、`normalize-loaded-ui-state.test.ts`、`plane-issue-card-display.test.tsx`（3 个新测试文件 / 7 条用例），验证关闭 GitHub & Jira 但开启 Plane 时仍显示 Plane 徽标、关闭 Plane 时隐藏
 
 ### 5.2 验证证据
 
-1. **单测全绿**：`vitest run` 覆盖 `src/main/updater/` 全量、`personal-dev-user-data.test.ts`、`bot-home.test.ts`、`bot-preamble.test.ts`、`metadata.test.ts`、`personal-build-mac.test.mjs` 及全部 Plane 测试 — **15 个测试文件 / 99 条用例全部通过**。
-2. **仓库门禁全绿**：`pnpm check:changed --base=bbbadd2d66 --force` — **53/53 项全部通过**（format、oxlint、全部 5 个 tsconfig 类型检查、changed-code quality、全部 ratchets、i18n、test file runners、import boundaries、unit tests）。
+1. **单测全绿**：
+   - Item #10 底座专项：`vitest run` 覆盖 `src/main/updater/` 全量、`personal-dev-user-data.test.ts`、`bot-home.test.ts`、`bot-preamble.test.ts`、`metadata.test.ts`、`personal-build-mac.test.mjs` 及全部 Plane 测试 — **15 个测试文件 / 99 条用例全部通过**。
+   - 追加 `plane-issue` 卡片开关专项：`card-properties.test.ts`、`normalize-loaded-ui-state.test.ts`、`plane-issue-card-display.test.tsx` — **3 个测试文件 / 7 条用例全部通过**。
+2. **仓库门禁全绿**：`pnpm check:changed --base=bbbadd2d66 --force` — **53/53 项全部通过**（format、oxlint、全部 5 个 tsconfig 类型检查、changed-code quality、全部 ratchets、桌面端与移动端 localization catalogs/coverage/extraction、RPC params catalog、test file runners、import boundaries、unit tests）。
 3. **Dry-run 校验**：`--channel dev --dry-run`、`--channel prod --dry-run`、`--channel prod --rollback --dry-run` 均输出完整准确计划且零写入。
-4. **端到端 Dev 构建与安装实测**：
-   - 实际运行 `node scripts/personal-build-mac.mjs --channel dev --install`，生成 `dist/mac-arm64/Orca Plane Dev.app`（版本 `1.4.273-local.1795929179036.11b95c46ddb4`）与 `dist/orca-plane-dev-macos-arm64.dmg`，并原子安装到 `/Applications/Orca Plane Dev.app`。
+4. **端到端 Dev 构建与安装实测（含 `75eabab7d7` 独立 `plane-issue` 开关）**：
+   - 实际运行 `node scripts/personal-build-mac.mjs --channel dev --install`，生成 `dist/mac-arm64/Orca Plane Dev.app`（版本 `1.4.273-local.1795930156569.75eabab7d70e`）与 `dist/orca-plane-dev-macos-arm64.dmg`，并原子安装到 `/Applications/Orca Plane Dev.app`。
+   - `rg -c "plane-issue" "/Applications/Orca Plane Dev.app/Contents/Resources/app.asar"` 确认已打入最新构建产物（命中 5 处）。
    - `defaults read "/Applications/Orca Plane Dev.app/Contents/Info.plist"` 实测确认：
      - `CFBundleIdentifier = com.stablyai.orca.plane-dev`
      - `CFBundleName = Orca Plane Dev`
