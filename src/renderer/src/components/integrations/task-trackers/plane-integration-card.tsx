@@ -8,8 +8,10 @@ import { useTranslate } from '@/i18n/use-translate'
 import { taskProviderErrorMessage } from '@/lib/work-items/task-provider-error-copy'
 import {
   getProviderRuntimeContextKey,
-  hasRemoteProviderRuntime
+  hasRemoteProviderRuntime,
+  useProviderRuntimeSessionGeneration
 } from '@/runtime/hosts/observations/provider-runtime-context'
+import { recomputeOn } from '@/lib/recompute-on'
 import { useAppStore } from '@/store/index'
 import { getProviderAccountScope } from '../../provider-accounts/provider-account-scope'
 import { ProviderHostScopeControl } from '../../provider-accounts/ProviderHostScopeControl'
@@ -38,7 +40,11 @@ export function PlaneIntegrationCard(): React.JSX.Element {
   const [testingSiteId, setTestingSiteId] = useState<string | null>(null)
   const [testResultBySite, setTestResultBySite] = useState<Record<string, VerificationResult>>({})
 
-  const contextMatches = planeStatusContextKey === getProviderRuntimeContextKey(settings)
+  const providerRuntimeSessionGeneration = useProviderRuntimeSessionGeneration()
+  const providerRuntimeContextKey = recomputeOn([providerRuntimeSessionGeneration], () =>
+    getProviderRuntimeContextKey(settings)
+  )
+  const contextMatches = planeStatusContextKey === providerRuntimeContextKey
   const checking = !contextMatches || !planeStatusChecked
   const connected = contextMatches && planeStatus.connected
   const sites = planeStatus.sites ?? []

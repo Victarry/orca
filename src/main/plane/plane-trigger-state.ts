@@ -1,8 +1,7 @@
-// Local polling cursor for self-hosted Plane triggers. No secrets.
-import { mkdirSync, readFileSync } from 'node:fs'
+// Local polling cursor for self-hosted Plane triggers. No secrets. Uses async fs to avoid blocking main.
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { writeFileAtomically } from '../filesystem/atomic-file-publication'
 import { getDataFile } from '../persistence/loading-store/user-data-path'
 
 const IssueSnapshotSchema = z.object({
@@ -29,9 +28,12 @@ export type PlaneTriggerState = z.infer<typeof PlaneTriggerStateSchema>
 export const planeTriggerStatePath = (): string =>
   join(dirname(getDataFile()), 'orca-plane-triggers.json')
 
-export function readPlaneTriggerState(path = planeTriggerStatePath()): PlaneTriggerState {
+export async function readPlaneTriggerState(
+  path = planeTriggerStatePath()
+): Promise<PlaneTriggerState> {
   try {
-    const parsed = PlaneTriggerStateSchema.safeParse(JSON.parse(readFileSync(path, 'utf-8')))
+    const raw = await readFile(path, 'utf-8')
+    const parsed = PlaneTriggerStateSchema.safeParse(JSON.parse(raw))
     if (parsed.success) {
       return parsed.data
     }
@@ -41,10 +43,12 @@ export function readPlaneTriggerState(path = planeTriggerStatePath()): PlaneTrig
   return { sites: {} }
 }
 
-export function writePlaneTriggerState(
+export async function writePlaneTriggerState(
   state: PlaneTriggerState,
   path = planeTriggerStatePath()
-): void {
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileAtomically(path, `${JSON.stringify(state)}\n`)
+): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
+  const tmpPath = `${path}.${process.pid}.${Date.now()}.tmp`
+  await writeFile(tmpPath, `${JSON.stringify(state)}\n`, { encoding: 'utf-8', mode: 0o600 })
+  await rename(tmpPath, path)
 }

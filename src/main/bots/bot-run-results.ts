@@ -12,10 +12,7 @@ import {
   type ConnectorTurnFor
 } from '../../shared/connectors/connector-cloud-contract'
 import { botTurnFor } from './bot-turn-for'
-import {
-  formatOrcaSessionAddress,
-  isOrcaSessionId
-} from '../../shared/agent-session/identity/orca-session-address'
+import { noteNotices, runSender } from './bot-run-result-helpers'
 import { capAnswer } from '../connector-cloud/connector-snapshot'
 import type { ConnectorResult } from '../connector-cloud/connector-cloud-request'
 import type { ConnectorBotPostBody } from '../connector-cloud/connector-replies'
@@ -101,26 +98,6 @@ export type BotRunResult = {
   /** The conversation the run went to. */
   sessionId: string
   ended: BotTurnEnd
-}
-
-/** The run's conversation as the Chat shows the sender of its result. */
-function runSender(sessionId: string, name: string): AgentMessageSource {
-  return {
-    kind: 'agent',
-    senders: isOrcaSessionId(sessionId)
-      ? [
-          {
-            party: {
-              address: formatOrcaSessionAddress(sessionId),
-              terminalHandle: null,
-              orcaSessionId: sessionId
-            },
-            name
-          }
-        ]
-      : [],
-    orchestration: null
-  }
 }
 
 const COPY = {
@@ -274,22 +251,6 @@ export async function deliverBotRunResult(
   }
   await noteNotices(deps, result, posted.value?.notices)
   return completed
-}
-
-// Why the result can't wake an Orca bot it mentions, said in the run where it shows.
-async function noteNotices(
-  deps: BotRunDeliveryDependencies,
-  result: BotRunResult,
-  notices: readonly string[] | undefined
-): Promise<void> {
-  if (!notices?.length) {
-    return
-  }
-  await deps
-    .noteToRun(result.sessionId, `result-notices:${result.run.id}`, notices.join('\n'))
-    .catch((noteError: unknown) =>
-      console.warn('[bots] could not note a result’s notices in its run', noteError)
-    )
 }
 
 export function runtimeBotRunResults(runtime: OrcaRuntimeService): BotRunResults {

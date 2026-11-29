@@ -2,10 +2,19 @@
 // pure mapping from a parsed package to the bot it creates. No filesystem work here.
 import * as z from 'zod'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
-import type { AutomationBotResultsTo } from '../automation-bot-target'
 import { AUTOMATION_EVENT_KINDS } from '../automation-event-triggers'
-import { GOOGLE_EVENT_SOURCES } from '../automation-google-triggers'
-import { PLANE_EVENT_SOURCES } from '../automation-plane-triggers'
+import {
+  BOT_PACKAGE_CONNECTORS,
+  BOT_PACKAGE_EVENT_RESULTS,
+  BOT_PACKAGE_EVENT_SOURCES as EVENT_SOURCES,
+  BOT_PACKAGE_RESULTS
+} from './bot-package-constants'
+export {
+  BOT_PACKAGE_CONNECTORS,
+  BOT_PACKAGE_EVENT_RESULTS,
+  BOT_PACKAGE_RESULTS,
+  botPackageResults
+} from './bot-package-constants'
 import { BOT_MASCOT_IDS, BOT_AVATAR_FILE, mascotAvatar } from '../bot-avatar'
 import { BotAvatarColorSchema } from './bot-avatar-color'
 import { BotStoredOutfitSchema } from './bot-avatar-outfit'
@@ -37,31 +46,6 @@ const PartName = lazyZodSchema(() =>
 )
 const PartId = lazyZodSchema(() => z.string().regex(/^[a-z0-9-]{1,32}$/))
 const Prompt = lazyZodSchema(() => z.string().min(1).max(20_000))
-
-/** Where a copy's results go, by kind only: the channel or issue is the recipient's to pick. */
-export const BOT_PACKAGE_RESULTS = [
-  'chat',
-  'slack-channel',
-  'linear-issue',
-  'plane-issue',
-  'none'
-] as const
-export const BOT_PACKAGE_EVENT_RESULTS = [...BOT_PACKAGE_RESULTS, 'thread'] as const
-export const BOT_PACKAGE_CONNECTORS = [
-  'github',
-  'slack',
-  'linear',
-  'google',
-  'plane',
-  'composio'
-] as const
-const EVENT_SOURCES = [
-  'slack',
-  'github',
-  'linear',
-  ...GOOGLE_EVENT_SOURCES,
-  ...PLANE_EVENT_SOURCES
-] as const
 
 const EventSuggestionSchema = lazyZodSchema(() =>
   z
@@ -212,20 +196,6 @@ export function botPackagePartOf(path: string): BotPackagePart | null {
 /** The role string the transport inventory records for a part. */
 export function botPackageRole(part: BotPackagePart): string {
   return part.role === 'skill' ? `skill:${part.name}` : part.role
-}
-
-/** A results place, by kind. */
-export function botPackageResults(
-  resultsTo: AutomationBotResultsTo
-): (typeof BOT_PACKAGE_EVENT_RESULTS)[number] {
-  if (typeof resultsTo === 'string') {
-    return resultsTo
-  }
-  return 'channel' in resultsTo
-    ? 'slack-channel'
-    : 'planeIssue' in resultsTo
-      ? 'plane-issue'
-      : 'linear-issue'
 }
 
 /** A bot's own skills, in its home, for every agent: Orca links each into the agents' skills folders. */

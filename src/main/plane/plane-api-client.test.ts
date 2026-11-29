@@ -26,7 +26,7 @@ import {
   listPlaneIssues,
   updatePlaneIssue
 } from './plane-api-client'
-import { setPlaneHttpTestHooks } from './plane-http'
+import { isPlaneRecord, setPlaneHttpTestHooks } from './plane-http'
 import { resetPlaneSiteStoreCaches } from './plane-site-store'
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -177,7 +177,7 @@ describe('plane-api-client', () => {
           return jsonResponse({
             id: 'new-issue-uuid',
             sequence_id: 302,
-            name: (parsedBody as Record<string, unknown>).name,
+            name: isPlaneRecord(parsedBody) ? parsedBody.name : '',
             state: stateStartedId,
             priority: 'medium',
             labels: [],

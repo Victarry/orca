@@ -13,6 +13,7 @@ import {
   type PlaneUser
 } from '../../shared/plane/plane-types'
 import type { PlaneClientForSite } from './plane-api-client'
+import { isPlaneRecord } from './plane-http'
 import {
   listLabelsForProject,
   listMembersForProject,
@@ -31,7 +32,7 @@ export type PlaneProjectLookupContext = {
 
 export function normalizePlanePriority(value: unknown): PlanePriority {
   const lower = typeof value === 'string' ? value.toLowerCase() : 'none'
-  return PLANE_PRIORITIES.includes(lower as PlanePriority) ? (lower as PlanePriority) : 'none'
+  return PLANE_PRIORITIES.find((priority) => priority === lower) ?? 'none'
 }
 
 export async function loadPlaneProjectContext(
@@ -48,8 +49,8 @@ export async function loadPlaneProjectContext(
 }
 
 function resolveStateField(rawState: unknown, states: readonly PlaneState[]): PlaneState {
-  if (rawState && typeof rawState === 'object') {
-    return mapPlaneState(rawState as Record<string, unknown>)
+  if (isPlaneRecord(rawState)) {
+    return mapPlaneState(rawState)
   }
   const stateId = typeof rawState === 'string' ? rawState : ''
   return (
@@ -68,8 +69,8 @@ function resolveLabelsField(rawLabels: unknown, labels: readonly PlaneLabel[]): 
   const byId = new Map(labels.map((label) => [label.id, label]))
   const resolved: PlaneLabel[] = []
   for (const entry of rawLabels) {
-    if (entry && typeof entry === 'object') {
-      const mapped = mapPlaneLabel(entry as Record<string, unknown>)
+    if (isPlaneRecord(entry)) {
+      const mapped = mapPlaneLabel(entry)
       if (mapped.id || mapped.name) {
         resolved.push(mapped)
       }
@@ -90,8 +91,8 @@ function resolveAssigneesField(rawAssignees: unknown, members: readonly PlaneUse
   const byId = new Map(members.map((member) => [member.id, member]))
   const resolved: PlaneUser[] = []
   for (const entry of rawAssignees) {
-    if (entry && typeof entry === 'object') {
-      resolved.push(mapPlaneUser(entry as Record<string, unknown>))
+    if (isPlaneRecord(entry)) {
+      resolved.push(mapPlaneUser(entry))
     } else if (typeof entry === 'string') {
       resolved.push(byId.get(entry) ?? { id: entry, displayName: entry })
     }

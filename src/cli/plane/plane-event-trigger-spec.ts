@@ -50,7 +50,11 @@ export function parsePlaneTrigger(
   if (values.has('in') && (!projects || projects.length === 0)) {
     throw invalid(`--on "${spec}" needs in= to list Plane project keys, separated by commas.`)
   }
-  const event = head.slice('plane.'.length) as PlaneEventKind
+  const eventName = head.slice('plane.'.length)
+  const event = PLANE_EVENT_KINDS.find((entry) => entry === eventName)
+  if (!event) {
+    throw invalid(`Unknown Plane event "${head}".`)
+  }
   const siteId = values.get('site')
   const subject = values.get('subject')?.toUpperCase()
   const textContains = values.get('contains')

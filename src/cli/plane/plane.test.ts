@@ -12,8 +12,8 @@ import { PLANE_HANDLERS } from './plane'
 
 const PLANE_SITE: PlaneSite = {
   id: 'plane-site-1',
-  baseUrl: 'http://172.27.133.112:18880',
-  workspaceSlug: 'agentic-rl-dev',
+  baseUrl: 'http://plane.internal:18880',
+  workspaceSlug: 'demo-workspace',
   displayName: 'Local Plane',
   viewerId: 'user-1',
   viewerDisplayName: 'Alice',
@@ -28,9 +28,9 @@ const PLANE_ISSUE: PlaneIssue = {
   siteName: PLANE_SITE.displayName,
   workspaceSlug: PLANE_SITE.workspaceSlug,
   title: 'Native Plane integration',
-  url: 'http://172.27.133.112:18880/agentic-rl-dev/browse/VIC-301/',
+  url: 'http://plane.internal:18880/demo-workspace/browse/VIC-301/',
   projectUrl:
-    'http://172.27.133.112:18880/agentic-rl-dev/projects/5be1aab1-53aa-579c-b3d7-8b5582e59e8e/issues/a7726434-5c1b-4968-8c66-291cb49c66d5',
+    'http://plane.internal:18880/demo-workspace/projects/5be1aab1-53aa-579c-b3d7-8b5582e59e8e/issues/a7726434-5c1b-4968-8c66-291cb49c66d5',
   project: {
     id: '5be1aab1-53aa-579c-b3d7-8b5582e59e8e',
     identifier: 'VIC',
@@ -49,6 +49,7 @@ function makeContext(
   handlers: Record<string, (params: unknown) => unknown>,
   flags: Record<string, string | boolean> = {}
 ): HandlerContext {
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: stub RuntimeClient implements only the call/isRemote members exercised by tests.
   const client = {
     isRemote: false,
     call: async (method: string, params?: unknown) => ({
@@ -57,6 +58,7 @@ function makeContext(
       result: handlers[method]?.(params)
     })
   } as unknown as RuntimeClient
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test HandlerContext provides every field consumed by resolveReferenceInputs.
   return {
     client,
     flags: new Map(Object.entries(flags)),

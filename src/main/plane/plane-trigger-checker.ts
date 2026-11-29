@@ -38,8 +38,8 @@ export type PlaneTriggerCheckerDeps = {
   }): Promise<PlaneIssue[]>
   getComments(keyOrUrl: string, siteId: string): Promise<PlaneComment[]>
   runForEvent(automationId: string, event: AutomationRunEvent): Promise<unknown>
-  readState(): PlaneTriggerState
-  writeState(state: PlaneTriggerState): void
+  readState(): PlaneTriggerState | Promise<PlaneTriggerState>
+  writeState(state: PlaneTriggerState): void | Promise<void>
   now(): number
 }
 
@@ -90,7 +90,7 @@ export class PlaneTriggerChecker {
   private async check(): Promise<void> {
     const targets = this.collectTargets()
     const sites = await this.deps.sites()
-    const state = this.deps.readState()
+    const state = await this.deps.readState()
     const before = JSON.stringify(state)
     const now = this.deps.now()
     const activeSiteIds = new Set<string>()
@@ -108,7 +108,7 @@ export class PlaneTriggerChecker {
       }
     }
     if (JSON.stringify(state) !== before) {
-      this.deps.writeState(state)
+      await this.deps.writeState(state)
     }
   }
 

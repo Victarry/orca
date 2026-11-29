@@ -9,7 +9,7 @@ import {
   getProviderRuntimeContextKey,
   isEnvironmentRuntimeContextKey
 } from '@/runtime/hosts/observations/provider-runtime-context'
-import { useRef } from 'react'
+import { useMemo, useRef } from 'react'
 import { getScreenSubmitShortcutLabel } from '@/lib/keyboard/screen-submit-shortcut'
 import { selectFolderWorkspaces } from '@/store/workspaces/catalog/workspace-record-fields'
 
@@ -99,6 +99,13 @@ export function useTaskPageStoreBindings() {
   const linearConnected = linearStatusCurrent && linearStatus.connected
   const jiraConnected = jiraStatusCurrent && jiraStatus.connected
   const planeConnected = planeStatusCurrent && planeStatus.connected
+  const planeSites = useMemo(() => planeStatus.sites ?? [], [planeStatus.sites])
+  const selectedPlaneSiteId =
+    planeStatus.selectedSiteId ?? planeStatus.activeSiteId ?? planeSites[0]?.id ?? null
+  const selectedPlaneSite =
+    selectedPlaneSiteId && selectedPlaneSiteId !== 'all'
+      ? (planeSites.find((site) => site.id === selectedPlaneSiteId) ?? null)
+      : null
   const submitShortcutLabel = getScreenSubmitShortcutLabel()
   return {
     settings,
@@ -178,6 +185,9 @@ export function useTaskPageStoreBindings() {
     linearConnected,
     jiraConnected,
     planeConnected,
+    planeSites,
+    selectedPlaneSiteId,
+    selectedPlaneSite,
     submitShortcutLabel
   }
 }

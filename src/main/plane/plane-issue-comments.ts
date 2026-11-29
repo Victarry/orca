@@ -1,6 +1,6 @@
 import { stripPlaneHtml } from '../../shared/plane/plane-html'
 import type { PlaneComment } from '../../shared/plane/plane-types'
-import { planeFetchPaginated } from './plane-http'
+import { isPlaneRecord, planeFetchPaginated } from './plane-http'
 import { resolvePlaneIssueTarget } from './plane-issue-read'
 import { listMembersForProject, mapPlaneUser, planeProjectPath } from './plane-project-metadata'
 
@@ -45,12 +45,11 @@ export async function getPlaneIssueComments(
           stripPlaneHtml(bodyHtml) ||
           (typeof row.description === 'string' ? row.description.trim() : '')
         const actorRaw = row.actor ?? row.created_by
-        const actor =
-          actorRaw && typeof actorRaw === 'object'
-            ? mapPlaneUser(actorRaw as Record<string, unknown>)
-            : typeof actorRaw === 'string'
-              ? (membersById.get(actorRaw) ?? { id: actorRaw, displayName: actorRaw })
-              : undefined
+        const actor = isPlaneRecord(actorRaw)
+          ? mapPlaneUser(actorRaw)
+          : typeof actorRaw === 'string'
+            ? (membersById.get(actorRaw) ?? { id: actorRaw, displayName: actorRaw })
+            : undefined
         return {
           id,
           body,

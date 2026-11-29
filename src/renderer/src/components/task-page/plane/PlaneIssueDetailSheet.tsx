@@ -157,66 +157,60 @@ export function PlaneIssueDetailSheet({
         }
       }}
     >
-      <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-xl">
+      <SheetContent className="flex w-full flex-col sm:max-w-xl">
         {displayed ? (
-          <>
-            <SheetHeader className="border-b border-border/50 px-5 py-4">
-              <div className="flex items-center justify-between gap-2 pr-6">
-                <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                  <PlaneIcon className="size-3.5 shrink-0" />
-                  <span className="font-mono font-medium text-foreground">{displayed.key}</span>
-                  <span>·</span>
-                  <span className="truncate">
-                    {displayed.project.name || displayed.project.identifier}
-                  </span>
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="border-b border-border/50 pb-3">
+              <SheetHeader>
+                <div className="flex items-center justify-between gap-2 pr-6">
+                  <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                    <PlaneIcon className="size-3.5 shrink-0" />
+                    <span className="font-mono font-medium text-foreground">{displayed.key}</span>
+                    <span>·</span>
+                    <span className="truncate">
+                      {displayed.project.name || displayed.project.identifier}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={(event) => openAppHttpLink(displayed.url, { event })}
+                    >
+                      <ExternalLink className="size-3" />
+                      {t('plane.detail.openInPlane', 'Open')}
+                    </Button>
+                    <Button type="button" size="xs" onClick={() => onOpenOrStart(displayed)}>
+                      {attachedWorkspace ? (
+                        <>
+                          <FolderOpen className="size-3" />
+                          {t('plane.detail.openWorkspace', 'Open workspace')}
+                        </>
+                      ) : (
+                        <>
+                          <Play className="size-3" />
+                          {t('plane.detail.startWorkspace', 'Start workspace')}
+                        </>
+                      )}
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 gap-1 px-2 text-xs"
-                    onClick={(event) => openAppHttpLink(displayed.url, { event })}
-                  >
-                    <ExternalLink className="size-3" />
-                    {t('plane.detail.openInPlane', 'Open')}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="h-7 gap-1 px-2.5 text-xs"
-                    onClick={() => onOpenOrStart(displayed)}
-                  >
-                    {attachedWorkspace ? (
-                      <>
-                        <FolderOpen className="size-3" />
-                        {t('plane.detail.openWorkspace', 'Open workspace')}
-                      </>
-                    ) : (
-                      <>
-                        <Play className="size-3" />
-                        {t('plane.detail.startWorkspace', 'Start workspace')}
-                      </>
-                    )}
-                  </Button>
-                </div>
-              </div>
-              <SheetTitle className="mt-2 text-left text-base leading-snug">
-                {displayed.title}
-              </SheetTitle>
-              <SheetDescription className="sr-only">
-                {t('plane.detail.sheetDescription', 'Plane issue details and comments')}
-              </SheetDescription>
-            </SheetHeader>
+                <SheetTitle className="mt-2 text-left">{displayed.title}</SheetTitle>
+                <SheetDescription className="sr-only">
+                  {t('plane.detail.sheetDescription', 'Plane issue details and comments')}
+                </SheetDescription>
+              </SheetHeader>
+            </div>
 
-            <div className="flex flex-wrap items-center gap-2 border-b border-border/50 bg-muted/25 px-5 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2 border-b border-border/50 bg-muted/25 px-1 py-2.5 text-xs">
               {states.length > 0 ? (
                 <Select
                   value={displayed.state.id}
                   disabled={updatingState}
                   onValueChange={(value) => void handleStateChange(value)}
                 >
-                  <SelectTrigger className="h-7 w-[170px] text-xs">
+                  <SelectTrigger className="h-7 w-[170px]">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -322,7 +316,6 @@ export function PlaneIssueDetailSheet({
                       size="sm"
                       disabled={!commentDraft.trim() || commentSubmitting}
                       onClick={() => void handleAddComment()}
-                      className="gap-1.5"
                     >
                       {commentSubmitting ? (
                         <LoaderCircle className="size-3.5 animate-spin" />
@@ -335,7 +328,7 @@ export function PlaneIssueDetailSheet({
                 </div>
               </div>
             </div>
-          </>
+          </div>
         ) : null}
       </SheetContent>
     </Sheet>

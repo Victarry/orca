@@ -73,7 +73,7 @@ describe('Plane local triggers, cloud exclusion, and result writeback', () => {
         automationId: 'auto-1',
         triggerId: planeRule.id,
         botId: 'bot-1',
-        event: { key: 'k1', occurredAt: Date.now(), actorId: 'u1' }
+        event: { key: 'k1', occurredAt: 1_700_000_000_000, actorId: 'u1' }
       })
     ).toBeNull()
   })
@@ -218,8 +218,12 @@ describe('Plane local triggers, cloud exclusion, and result writeback', () => {
       replyInThread: vi.fn(),
       turnForOf: vi.fn(),
       postToPlane,
-      notifyOwner: vi.fn()
-    } as unknown as BotRunDeliveryDependencies
+      notify: vi.fn()
+    }
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal bot record fields read by deliverBotRunResult in test.
+    const testBot = { id: 'bot-1', name: 'Scout', agent: 'claude' } as unknown as Parameters<
+      typeof deliverBotRunResult
+    >[1]['bot']
 
     const completion = await deliverBotRunResult(deps, {
       automation: {
@@ -229,7 +233,7 @@ describe('Plane local triggers, cloud exclusion, and result writeback', () => {
         bot: { botId: 'bot-1', runsIn: 'new', resultsTo: { planeIssue: 'VIC-301' } }
       },
       run: { id: 'run-1', trigger: 'event' },
-      bot: { id: 'bot-1', name: 'Scout', agent: 'claude' } as never,
+      bot: testBot,
       target: { runsIn: 'new', resultsTo: { planeIssue: 'VIC-301' } },
       sessionId: 'orca_session_id:11111111-1111-1111-1111-111111111111',
       ended: { outcome: 'success', message: 'Root cause isolated and patch verified.' }

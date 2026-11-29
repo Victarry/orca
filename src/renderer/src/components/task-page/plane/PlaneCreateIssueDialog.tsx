@@ -96,9 +96,11 @@ export function PlaneCreateIssueDialog({
     <Dialog open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <PlaneIcon className="size-4" />
-            {t('plane.createDialog.title', 'Create Plane issue')}
+          <DialogTitle>
+            <span className="flex items-center gap-2">
+              <PlaneIcon className="size-4" />
+              {t('plane.createDialog.title', 'Create Plane issue')}
+            </span>
           </DialogTitle>
           <DialogDescription>
             {t('plane.createDialog.description', 'Create a new work item in your Plane project.')}
@@ -133,7 +135,12 @@ export function PlaneCreateIssueDialog({
               <Label>{t('plane.createDialog.priorityLabel', 'Priority')}</Label>
               <Select
                 value={priority}
-                onValueChange={(value) => setPriority(value as PlanePriority)}
+                onValueChange={(value) => {
+                  const matched = PLANE_PRIORITIES.find((entry) => entry === value)
+                  if (matched) {
+                    setPriority(matched)
+                  }
+                }}
                 disabled={submitting}
               >
                 <SelectTrigger>

@@ -93,9 +93,11 @@ export function PlaneConnectDialog({
         className={contentClassName ? `max-w-md ${contentClassName}` : 'max-w-md'}
       >
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <PlaneIcon className="size-4" />
-            {t('plane.connectDialog.title', 'Connect Plane')}
+          <DialogTitle>
+            <span className="flex items-center gap-2">
+              <PlaneIcon className="size-4" />
+              {t('plane.connectDialog.title', 'Connect Plane')}
+            </span>
           </DialogTitle>
           <DialogDescription>
             {t(
@@ -114,7 +116,10 @@ export function PlaneConnectDialog({
               id="plane-base-url"
               value={baseUrl}
               onChange={(event) => setBaseUrl(event.target.value)}
-              placeholder="http://plane.internal:18880"
+              placeholder={t(
+                'plane.connectDialog.baseUrlPlaceholder',
+                'http://plane.internal:18880'
+              )}
               autoFocus
               disabled={submitting}
               aria-invalid={Boolean(error && !baseUrl.trim())}
@@ -129,7 +134,7 @@ export function PlaneConnectDialog({
               id="plane-workspace-slug"
               value={workspaceSlug}
               onChange={(event) => setWorkspaceSlug(event.target.value)}
-              placeholder="my-workspace"
+              placeholder={t('plane.connectDialog.workspaceSlugPlaceholder', 'my-workspace')}
               disabled={submitting}
               aria-invalid={Boolean(error && !workspaceSlug.trim())}
             />
@@ -142,7 +147,7 @@ export function PlaneConnectDialog({
               type="password"
               value={apiKey}
               onChange={(event) => setApiKey(event.target.value)}
-              placeholder="plane_api_..."
+              placeholder={t('plane.connectDialog.apiKeyPlaceholder', 'plane_api_...')}
               disabled={submitting}
               aria-invalid={Boolean(error && !apiKey.trim())}
             />

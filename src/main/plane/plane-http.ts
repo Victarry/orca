@@ -91,16 +91,23 @@ function buildUrl(
   return url.toString()
 }
 
+export function isPlaneRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
 function sanitizeErrorBody(raw: string): string {
   const trimmed = raw.trim()
   if (!trimmed) {
     return ''
   }
   try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>
-    for (const key of ['detail', 'error', 'message']) {
-      if (typeof parsed[key] === 'string' && parsed[key].trim()) {
-        return parsed[key].trim().slice(0, 200)
+    const parsed: unknown = JSON.parse(trimmed)
+    if (isPlaneRecord(parsed)) {
+      for (const key of ['detail', 'error', 'message']) {
+        const entry = parsed[key]
+        if (typeof entry === 'string' && entry.trim()) {
+          return entry.trim().slice(0, 200)
+        }
       }
     }
   } catch {
@@ -184,13 +191,16 @@ export async function planeFetchJson<T = unknown>(
     }
 
     if (response.status === 204) {
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: 204 responses carry no body; callers expect T | undefined.
       return undefined as T
     }
     const text = await response.text()
     if (!text.trim()) {
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: empty responses carry no body; callers expect T | undefined.
       return undefined as T
     }
     try {
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: generic JSON response boundary validated by callers.
       return JSON.parse(text) as T
     } catch {
       throw new PlaneApiError(
@@ -203,13 +213,13 @@ export async function planeFetchJson<T = unknown>(
   throw new PlaneApiError(`Plane API request exhausted retries on ${method} ${path}.`, 429)
 }
 
-export async function planeFetchPaginated<T extends Record<string, unknown>>(
+export async function planeFetchPaginated(
   baseUrl: string,
   apiKey: string,
   path: string,
   options: Omit<PlaneRequestOptions, 'method' | 'body'> & { maxItems?: number } = {}
-): Promise<T[]> {
-  const rows: T[] = []
+): Promise<Record<string, unknown>[]> {
+  const rows: Record<string, unknown>[] = []
   const seenIds = new Set<string>()
   const seenCursors = new Set<string>()
   const maxItems = options.maxItems ?? 500
@@ -232,35 +242,27 @@ export async function planeFetchPaginated<T extends Record<string, unknown>>(
 
     if (Array.isArray(page)) {
       pageRows = page
-    } else if (
-      page &&
-      typeof page === 'object' &&
-      Array.isArray((page as Record<string, unknown>).results)
-    ) {
-      const record = page as Record<string, unknown>
-      pageRows = record.results as unknown[]
-      hasMore = record.next_page_results === true
+    } else if (isPlaneRecord(page) && Array.isArray(page.results)) {
+      pageRows = page.results
+      hasMore = page.next_page_results === true
       nextCursor =
-        typeof record.next_cursor === 'string' && record.next_cursor
-          ? record.next_cursor
-          : undefined
+        typeof page.next_cursor === 'string' && page.next_cursor ? page.next_cursor : undefined
     } else {
       throw new PlaneApiError(`Unexpected Plane list response on GET ${path}.`, 502)
     }
 
     for (const row of pageRows) {
-      if (!row || typeof row !== 'object') {
+      if (!isPlaneRecord(row)) {
         continue
       }
-      const record = row as T
-      const id = typeof record.id === 'string' ? record.id : undefined
+      const id = typeof row.id === 'string' ? row.id : undefined
       if (id) {
         if (seenIds.has(id)) {
           continue
         }
         seenIds.add(id)
       }
-      rows.push(record)
+      rows.push(row)
       if (rows.length >= maxItems) {
         return rows
       }

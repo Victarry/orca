@@ -34807,7 +34807,10 @@
       "displayNameLabel": "Display name (optional)",
       "displayNamePlaceholder": "Self-hosted Plane",
       "connecting": "Testing & connecting...",
-      "submit": "Test & Connect"
+      "submit": "Test & Connect",
+      "baseUrlPlaceholder": "http://plane.internal:18880",
+      "workspaceSlugPlaceholder": "my-workspace",
+      "apiKeyPlaceholder": "plane_api_..."
     },
     "integrationCard": {
       "remoteCredentialCopy": "Connect a self-hosted Plane instance with a Personal API key. Credentials are stored encrypted on the selected remote runtime.",

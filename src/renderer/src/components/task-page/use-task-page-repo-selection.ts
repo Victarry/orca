@@ -38,7 +38,6 @@ export function useTaskPageRepoSelection(model: TaskPageStoreBindingsModel) {
     linearStatus,
     preflightStatus,
     jiraStatus,
-    planeStatus,
     preflightStatusCurrent,
     linearConnected
   } = model
@@ -119,13 +118,6 @@ export function useTaskPageRepoSelection(model: TaskPageStoreBindingsModel) {
   const selectedJiraSite =
     selectedJiraSiteId && selectedJiraSiteId !== 'all'
       ? (jiraSites.find((site) => site.id === selectedJiraSiteId) ?? null)
-      : null
-  const planeSites = useMemo(() => planeStatus.sites ?? [], [planeStatus.sites])
-  const selectedPlaneSiteId =
-    planeStatus.selectedSiteId ?? planeStatus.activeSiteId ?? planeSites[0]?.id ?? null
-  const selectedPlaneSite =
-    selectedPlaneSiteId && selectedPlaneSiteId !== 'all'
-      ? (planeSites.find((site) => site.id === selectedPlaneSiteId) ?? null)
       : null
   const preferredVisibleTaskProviders = useMemo(
     () => normalizeVisibleTaskProviders(settings?.visibleTaskProviders),
@@ -208,9 +200,6 @@ export function useTaskPageRepoSelection(model: TaskPageStoreBindingsModel) {
     jiraSites: typeof jiraSites
     selectedJiraSiteId: typeof selectedJiraSiteId
     selectedJiraSite: typeof selectedJiraSite
-    planeSites: typeof planeSites
-    selectedPlaneSiteId: typeof selectedPlaneSiteId
-    selectedPlaneSite: typeof selectedPlaneSite
     preferredVisibleTaskProviders: typeof preferredVisibleTaskProviders
     defaultTaskSource: typeof defaultTaskSource
     visibleTaskProviders: typeof visibleTaskProviders
@@ -243,9 +232,6 @@ export function useTaskPageRepoSelection(model: TaskPageStoreBindingsModel) {
   nextModel.jiraSites = jiraSites
   nextModel.selectedJiraSiteId = selectedJiraSiteId
   nextModel.selectedJiraSite = selectedJiraSite
-  nextModel.planeSites = planeSites
-  nextModel.selectedPlaneSiteId = selectedPlaneSiteId
-  nextModel.selectedPlaneSite = selectedPlaneSite
   nextModel.preferredVisibleTaskProviders = preferredVisibleTaskProviders
   nextModel.defaultTaskSource = defaultTaskSource
   nextModel.visibleTaskProviders = visibleTaskProviders

@@ -13,6 +13,7 @@ import {
   normalizePlaneWorkspaceSlug
 } from '../../shared/plane/plane-issue-url'
 import type { PlaneSite, PlaneSiteSelection, PlaneViewer } from '../../shared/plane/plane-types'
+import { isPlaneRecord } from './plane-http'
 
 export type PlaneSiteFile = {
   version: 1
@@ -90,10 +91,10 @@ function emptySiteFile(): PlaneSiteFile {
 }
 
 function normalizeStoredSite(input: unknown): PlaneSite | null {
-  if (!input || typeof input !== 'object') {
+  if (!isPlaneRecord(input)) {
     return null
   }
-  const record = input as Record<string, unknown>
+  const record = input
   if (
     typeof record.id !== 'string' ||
     typeof record.baseUrl !== 'string' ||

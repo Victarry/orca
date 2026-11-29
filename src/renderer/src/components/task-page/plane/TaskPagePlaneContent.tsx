@@ -148,7 +148,7 @@ export function TaskPagePlaneContent({
               {t('plane.taskPage.heading', 'Plane issues')}
             </span>
             <Select value={selectedProjectKey} onValueChange={setSelectedProjectKey}>
-              <SelectTrigger className="h-7 w-[190px] bg-background text-xs">
+              <SelectTrigger className="h-7 w-[190px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -162,13 +162,13 @@ export function TaskPagePlaneContent({
                 ))}
               </SelectContent>
             </Select>
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <div className="flex items-center gap-1.5">
+              <Search className="size-3.5 shrink-0 text-muted-foreground" />
               <Input
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}
                 placeholder={t('plane.taskPage.searchPlaceholder', 'Search Plane issues...')}
-                className="h-7 w-[220px] bg-background pl-8 text-xs"
+                className="h-7 w-[200px]"
               />
             </div>
           </div>
@@ -177,21 +177,13 @@ export function TaskPagePlaneContent({
             <span className="text-2xs text-muted-foreground">
               {t('plane.taskPage.shownCount', '{{count}} shown', { count: issues.length })}
             </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 gap-1 px-2 text-xs"
-              onClick={refresh}
-              disabled={loading}
-            >
+            <Button type="button" variant="outline" size="xs" onClick={refresh} disabled={loading}>
               <RefreshCw className={`size-3 ${loading ? 'animate-spin' : ''}`} />
               {t('plane.taskPage.refresh', 'Refresh')}
             </Button>
             <Button
               type="button"
-              size="sm"
-              className="h-7 gap-1 px-2.5 text-xs"
+              size="xs"
               onClick={() => setCreateOpen(true)}
               disabled={projects.length === 0}
             >
@@ -281,9 +273,8 @@ export function TaskPagePlaneContent({
                         </span>
                         <Button
                           type="button"
-                          size="sm"
+                          size="xs"
                           variant={attached ? 'secondary' : 'outline'}
-                          className="h-6 gap-1 px-2 text-2xs"
                           onClick={() => handleOpenOrStart(issue)}
                         >
                           {attached ? (
