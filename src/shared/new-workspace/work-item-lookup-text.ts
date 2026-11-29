@@ -1,6 +1,7 @@
 import { parseGitHubIssueOrPRLink, parseGitHubIssueOrPRNumber } from '../github/repositories/links'
 import { parseGitLabIssueOrMRLink } from './gitlab-links'
 import { parseJiraIssueUrl } from '../jira/jira-issue-url'
+import { parsePlaneIssueUrl } from '../plane/plane-issue-url'
 
 const LINEAR_ISSUE_URL_RE = /^https?:\/\/(?:www\.)?linear\.app\/[^/\s]+\/issue\/[^/\s]+(?:\/\S*)?$/i
 const GITHUB_ITEM_URL_IN_TEXT_RE =
@@ -27,6 +28,7 @@ export function isWorkItemLookupText(value: string): boolean {
     hasGitHubLookup(trimmed) ||
     parseGitLabIssueOrMRLink(trimmed) !== null ||
     parseJiraIssueUrl(trimmed) !== null ||
+    parsePlaneIssueUrl(trimmed) !== null ||
     LINEAR_ISSUE_URL_RE.test(trimmed)
   )
 }

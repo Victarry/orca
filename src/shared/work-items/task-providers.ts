@@ -1,6 +1,17 @@
-export type TaskProvider = 'github' | 'gitlab' | 'linear' | 'jira'
+export type TaskProvider = 'github' | 'gitlab' | 'linear' | 'jira' | 'plane'
 
-export const TASK_PROVIDERS: readonly TaskProvider[] = ['github', 'gitlab', 'linear', 'jira']
+export type TaskProviderVisibilityMigrationFlags = {
+  visibleTaskProvidersDefaultedForJira: boolean
+  visibleTaskProvidersDefaultedForPlane: boolean
+}
+
+export const TASK_PROVIDERS: readonly TaskProvider[] = [
+  'github',
+  'gitlab',
+  'linear',
+  'jira',
+  'plane'
+]
 
 const TASK_PROVIDER_SET = new Set<TaskProvider>(TASK_PROVIDERS)
 
@@ -96,8 +107,8 @@ function isTaskProviderAvailable(
   if (provider === 'gitlab') {
     return availability.gitlabInstalled
   }
-  // Disconnected Jira must remain visible as its own first-time setup entry point.
-  if (provider === 'jira') {
+  // Disconnected Jira and Plane remain visible as their own first-time setup entry points.
+  if (provider === 'jira' || provider === 'plane') {
     return true
   }
   return availability.linearConnected
@@ -111,4 +122,36 @@ export function resolveVisibleTaskProvider(
     return preferred
   }
   return visibleProviders[0] ?? 'github'
+}
+
+export function migrateLoadedTaskProviderSettings(
+  settings:
+    | {
+        visibleTaskProviders?: unknown
+        defaultTaskSource?: unknown
+        visibleTaskProvidersDefaultedForJira?: unknown
+        visibleTaskProvidersDefaultedForPlane?: unknown
+      }
+    | undefined
+): { visibleTaskProviders: TaskProvider[]; defaultTaskSource: TaskProvider; migrated: boolean } {
+  const raw = normalizeTaskProviderSettings({
+    visibleTaskProviders: settings?.visibleTaskProviders,
+    defaultTaskSource: settings?.defaultTaskSource
+  })
+  const defaultedForJira = settings?.visibleTaskProvidersDefaultedForJira === true
+  const defaultedForPlane = settings?.visibleTaskProvidersDefaultedForPlane === true
+  const next = [...raw.visibleTaskProviders]
+  if (!defaultedForJira && !next.includes('jira')) {
+    next.push('jira')
+  }
+  if (!defaultedForPlane && !next.includes('plane')) {
+    next.push('plane')
+  }
+  return {
+    ...normalizeTaskProviderSettings({
+      visibleTaskProviders: next,
+      defaultTaskSource: raw.defaultTaskSource
+    }),
+    migrated: !defaultedForJira || !defaultedForPlane
+  }
 }

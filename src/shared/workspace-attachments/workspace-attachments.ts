@@ -42,16 +42,28 @@ const ENGLISH_ATTACHMENT_LABELS: WorkspaceAttachmentLabelFormats = {
   issue: (number) => `Issue #${number}`
 }
 
-/** Use provider-native Linear/Jira keys; other references use PR #12-style labels. */
+/** Use provider-native Linear/Jira/Plane keys; other references use PR #12-style labels. */
 export function workspaceAttachmentReferenceLabel(
   item: Pick<
     WorkspaceAttachment,
-    'provider' | 'type' | 'number' | 'identifier' | 'linearIdentifier' | 'jiraIdentifier'
+    | 'provider'
+    | 'type'
+    | 'number'
+    | 'identifier'
+    | 'linearIdentifier'
+    | 'jiraIdentifier'
+    | 'planeIdentifier'
   >,
   formats: WorkspaceAttachmentLabelFormats = ENGLISH_ATTACHMENT_LABELS
 ): string {
-  if (item.provider === 'linear' || item.provider === 'jira') {
-    return item.identifier ?? item.linearIdentifier ?? item.jiraIdentifier ?? `#${item.number}`
+  if (item.provider === 'linear' || item.provider === 'jira' || item.provider === 'plane') {
+    return (
+      item.identifier ??
+      item.linearIdentifier ??
+      item.jiraIdentifier ??
+      item.planeIdentifier ??
+      `#${item.number}`
+    )
   }
   return formats[item.type](item.number)
 }

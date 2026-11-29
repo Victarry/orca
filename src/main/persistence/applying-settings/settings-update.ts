@@ -211,6 +211,7 @@ export function updateSettings(
     sanitizedUpdates.visibleTaskProviders = taskProviderSettings.visibleTaskProviders
     if ('visibleTaskProviders' in updates) {
       sanitizedUpdates.visibleTaskProvidersDefaultedForJira = true
+      sanitizedUpdates.visibleTaskProvidersDefaultedForPlane = true
     }
   }
   stampDefaultOnMigrationGuards(updates, sanitizedUpdates)

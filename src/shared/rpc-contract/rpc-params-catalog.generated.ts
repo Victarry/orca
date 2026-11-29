@@ -849,6 +849,17 @@ import {
   PairedServerSetAccessParams
 } from './paired-server-asks-params'
 import {
+  PlaneConnect,
+  PlaneCreateIssue,
+  PlaneIssueComment,
+  PlaneIssueRef,
+  PlaneIssueUpdate,
+  PlaneListIssues,
+  PlaneProjectMetadata,
+  PlaneSelectSite,
+  PlaneSiteSelection
+} from './plane/plane-params'
+import {
   PluginCatalogAddParams,
   PluginCatalogRemoveParams,
   PluginDevEmitParams,
@@ -2298,6 +2309,21 @@ export const RPC_PARAMS_BY_METHOD = {
   'pairing.provisionRelay': PairingProvisionRelayParamsSchema,
   'pairing.registerDeviceKey': RegisterDeviceKeyParamsSchema,
   'pairing.revokeDevice': PairingRevokeDeviceParamsSchema,
+  'plane.addIssueComment': PlaneIssueComment,
+  'plane.connect': PlaneConnect,
+  'plane.createIssue': PlaneCreateIssue,
+  'plane.disconnect': PlaneSiteSelection,
+  'plane.getIssue': PlaneIssueRef,
+  'plane.issueComments': PlaneIssueRef,
+  'plane.listIssues': PlaneListIssues,
+  'plane.listLabels': PlaneProjectMetadata,
+  'plane.listMembers': PlaneProjectMetadata,
+  'plane.listProjects': PlaneSiteSelection,
+  'plane.listStates': PlaneProjectMetadata,
+  'plane.selectSite': PlaneSelectSite,
+  'plane.status': null,
+  'plane.testConnection': PlaneSiteSelection,
+  'plane.updateIssue': PlaneIssueUpdate,
   'plugins.catalogAdd': PluginCatalogAddParams,
   'plugins.catalogList': null,
   'plugins.catalogRemove': PluginCatalogRemoveParams,

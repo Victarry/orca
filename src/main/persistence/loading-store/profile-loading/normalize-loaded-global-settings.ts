@@ -218,6 +218,7 @@ export function normalizeLoadedGlobalSettings(
       : defaults.settings.defaultTaskViewPreset,
     visibleTaskProviders: taskProviderSettings.visibleTaskProviders,
     visibleTaskProvidersDefaultedForJira: true,
+    visibleTaskProvidersDefaultedForPlane: true,
     terminalShortcutPolicy: normalizeTerminalShortcutPolicy(
       parsed.settings?.terminalShortcutPolicy
     ),

@@ -1,15 +1,20 @@
-import { parseJiraIssueUrl, JIRA_ISSUE_KEY_PATTERN } from '../jira/jira-issue-url'
-import { parseLinearIssueInput, parseLinearIssueUrlIntent } from '../linear/links'
+import { parseJiraIssueUrl } from '../jira/jira-issue-url'
+import {
+  buildPlaneIssueBrowseUrl,
+  isUnambiguousPlaneIssueUrl,
+  toPlaneWorkspaceAttachmentFromUrl
+} from '../plane/plane-issue-url'
+import { parseLinearIssueUrlIntent } from '../linear/links'
 import { getTaskSourceCacheScope } from '../work-items/task-source-context'
 import type { WorkspaceAttachment } from '../worktree/types'
 import { getPublicForgeProviderForHost } from '../git/remotes/public-forge-host'
 import { toGitLabIssueRoutePath } from '../new-workspace/gitlab-links'
 
-export type WorkspaceReferenceQuery =
-  | { kind: 'url'; identity: string }
-  // Self-hosted /owner/repo/issues/N cannot prove GitHub vs Gitea, so match type+host+path only.
-  | { kind: 'issue-url'; route: string }
-  | { kind: 'issue-key'; identifier: string }
+export {
+  matchesWorkspaceReferenceQuery,
+  parseWorkspaceReferenceQuery,
+  type WorkspaceReferenceQuery
+} from './workspace-reference-query'
 
 // Keep existing saved-reference URL normalization separate from remote-host ownership.
 const PUBLIC_REFERENCE_HOSTS = new Set([
@@ -103,6 +108,10 @@ function parseReferenceRoute(
       url: url.href
     }
   }
+  const plane = toPlaneWorkspaceAttachmentFromUrl(url, providerHint)
+  if (plane) {
+    return plane
+  }
   // Git hosts (and Bitbucket Server /repos/ file views) also serve /browse/KEY-1 paths.
   const jira =
     (!providerHint || providerHint === 'jira') && !url.pathname.includes('/repos/')
@@ -177,7 +186,7 @@ function parseReferenceRoute(
 }
 
 export function getWorkspaceReferenceIdentifier(item: WorkspaceAttachment): string | undefined {
-  return item.identifier ?? item.linearIdentifier ?? item.jiraIdentifier
+  return item.identifier ?? item.linearIdentifier ?? item.jiraIdentifier ?? item.planeIdentifier
 }
 
 function externalUrl(item: WorkspaceAttachment): string | undefined {
@@ -203,6 +212,10 @@ function externalUrl(item: WorkspaceAttachment): string | undefined {
       return identity.siteUrl && identifier
         ? `${identity.siteUrl.replace(/\/+$/, '')}/browse/${identifier}`
         : undefined
+    case 'plane':
+      return identity.baseUrl && identity.workspaceSlug && identifier
+        ? buildPlaneIssueBrowseUrl(identity.baseUrl, identity.workspaceSlug, identifier)
+        : undefined
     case 'linear':
       return undefined
   }
@@ -215,13 +228,13 @@ export function getProvenWorkspaceReferenceIdentity(item: WorkspaceAttachment): 
     try {
       const parsed = parseWorkspaceReferenceUrl(candidate, item.provider)
       const identifier = getWorkspaceReferenceIdentifier(item)
-      if (
-        parsed.provider === item.provider &&
-        parsed.type === item.type &&
-        (parsed.identifier
-          ? parsed.identifier === identifier?.toUpperCase()
-          : parsed.number === item.number)
-      ) {
+      const matchesIdentifier =
+        parsed.provider === 'plane' && isUnambiguousPlaneIssueUrl(candidate)
+          ? Boolean(identifier)
+          : parsed.identifier
+            ? parsed.identifier.toUpperCase() === identifier?.toUpperCase()
+            : parsed.number === item.number
+      if (parsed.provider === item.provider && parsed.type === item.type && matchesIdentifier) {
         const url = new URL(parsed.url!)
         // These hosts route case-insensitively; stored URLs keep the user's casing.
         const path = CASE_INSENSITIVE_PATH_PROVIDERS.has(parsed.provider)
@@ -255,56 +268,5 @@ export function getWorkspaceReferenceIdentity(item: WorkspaceAttachment): string
       item.linearOrganizationUrlKey ?? '',
       item.url ?? ''
     ])
-  )
-}
-
-export function parseWorkspaceReferenceQuery(input: string): WorkspaceReferenceQuery {
-  const value = input.trim()
-  const linear = parseLinearIssueInput(value)
-  if (JIRA_ISSUE_KEY_PATTERN.test(value) || (linear && !value.includes('://'))) {
-    return { kind: 'issue-key', identifier: value.toUpperCase() }
-  }
-  try {
-    return {
-      kind: 'url',
-      identity: getWorkspaceReferenceIdentity(parseWorkspaceReferenceUrl(value))
-    }
-  } catch (error) {
-    let route: string | undefined
-    try {
-      const issue = parseWorkspaceReferenceUrl(value, 'github')
-      route = issue.type === 'issue' ? referenceRoute(issue) : undefined
-    } catch {
-      throw error
-    }
-    if (!route) {
-      throw error
-    }
-    return { kind: 'issue-url', route }
-  }
-}
-
-function referenceRoute(item: WorkspaceAttachment): string | undefined {
-  const identity = getProvenWorkspaceReferenceIdentity(item)
-  const parsed: unknown = identity ? JSON.parse(identity) : undefined
-  return Array.isArray(parsed) ? JSON.stringify(parsed.slice(1)) : undefined
-}
-
-export function matchesWorkspaceReferenceQuery(
-  item: WorkspaceAttachment,
-  query: WorkspaceReferenceQuery
-): boolean {
-  if (query.kind === 'url') {
-    return getWorkspaceReferenceIdentity(item) === query.identity
-  }
-  if (query.kind === 'issue-url') {
-    return (
-      (item.provider === 'github' || item.provider === 'gitea') &&
-      referenceRoute(item) === query.route
-    )
-  }
-  return (
-    item.type === 'issue' &&
-    getWorkspaceReferenceIdentifier(item)?.toUpperCase() === query.identifier
   )
 }

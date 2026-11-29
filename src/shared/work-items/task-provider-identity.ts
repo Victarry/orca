@@ -29,11 +29,20 @@ export type JiraTaskProviderIdentity = {
   projectKey?: string | null
 }
 
+export type PlaneTaskProviderIdentity = {
+  provider: 'plane'
+  siteId?: string | null
+  baseUrl?: string | null
+  workspaceSlug?: string | null
+  projectKey?: string | null
+}
+
 export type TaskProviderIdentity =
   | GitHubTaskProviderIdentity
   | GitLabTaskProviderIdentity
   | LinearTaskProviderIdentity
   | JiraTaskProviderIdentity
+  | PlaneTaskProviderIdentity
 
 export function normalizeTaskProviderIdentity(
   provider: TaskProvider,
@@ -79,6 +88,14 @@ export function normalizeTaskProviderIdentity(
         siteUrl: normalizeNonEmptyString(raw.siteUrl),
         projectKey: normalizeNonEmptyString(raw.projectKey)
       }
+    case 'plane':
+      return {
+        provider,
+        siteId: normalizeNonEmptyString(raw.siteId),
+        baseUrl: normalizeNonEmptyString(raw.baseUrl),
+        workspaceSlug: normalizeNonEmptyString(raw.workspaceSlug),
+        projectKey: normalizeNonEmptyString(raw.projectKey)
+      }
   }
 }
 
@@ -112,6 +129,10 @@ export function isStoredTaskProviderIdentity(provider: TaskProvider, identity: u
       )
     case 'jira':
       return ['siteId', 'siteUrl', 'projectKey'].every((key) => isNullableOptionalString(raw[key]))
+    case 'plane':
+      return ['siteId', 'baseUrl', 'workspaceSlug', 'projectKey'].every((key) =>
+        isNullableOptionalString(raw[key])
+      )
   }
 }
 
@@ -119,7 +140,8 @@ const TASK_PROVIDER_IDENTITY_FIELDS: Record<TaskProvider, readonly string[]> = {
   github: ['owner', 'repo', 'host'],
   gitlab: ['projectId', 'namespace', 'project', 'webUrl'],
   linear: ['workspaceId', 'workspaceName', 'teamId', 'teamKey'],
-  jira: ['siteId', 'siteUrl', 'projectKey']
+  jira: ['siteId', 'siteUrl', 'projectKey'],
+  plane: ['siteId', 'baseUrl', 'workspaceSlug', 'projectKey']
 }
 
 export function areTaskProviderIdentitiesEqual(
@@ -157,6 +179,13 @@ export function taskProviderIdentityCachePart(
       return [identity.workspaceId, identity.teamId ?? identity.teamKey].filter(Boolean).join('/')
     case 'jira':
       return [identity.siteId ?? identity.siteUrl, identity.projectKey].filter(Boolean).join('/')
+    case 'plane':
+      return [
+        identity.siteId ?? [identity.baseUrl, identity.workspaceSlug].filter(Boolean).join('/'),
+        identity.projectKey
+      ]
+        .filter(Boolean)
+        .join('/')
   }
 }
 

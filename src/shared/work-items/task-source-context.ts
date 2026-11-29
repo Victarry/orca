@@ -143,6 +143,11 @@ export function haveConflictingTaskSourceAccounts(
     const right = b.providerIdentity?.provider === 'jira' ? b.providerIdentity.siteId : null
     return Boolean(left && right && left !== right)
   }
+  if (a.provider === 'plane') {
+    const left = a.providerIdentity?.provider === 'plane' ? a.providerIdentity.siteId : null
+    const right = b.providerIdentity?.provider === 'plane' ? b.providerIdentity.siteId : null
+    return Boolean(left && right && left !== right)
+  }
   const left = a.accountLabel?.trim()
   const right = b.accountLabel?.trim()
   return Boolean(left && right && left !== right)
@@ -228,6 +233,7 @@ function normalizeTaskProvider(value: unknown): TaskProvider | null {
     case 'gitlab':
     case 'linear':
     case 'jira':
+    case 'plane':
       return value
     default:
       return null

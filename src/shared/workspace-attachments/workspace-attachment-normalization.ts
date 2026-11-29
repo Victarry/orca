@@ -30,6 +30,7 @@ export function normalizeWorkspaceAttachment(value: unknown): WorkspaceAttachmen
     provider !== 'gitlab' &&
     provider !== 'linear' &&
     provider !== 'jira' &&
+    provider !== 'plane' &&
     provider !== 'bitbucket' &&
     provider !== 'azure-devops' &&
     provider !== 'gitea'
@@ -40,7 +41,7 @@ export function normalizeWorkspaceAttachment(value: unknown): WorkspaceAttachmen
   if (type !== 'issue' && type !== 'pr' && type !== 'mr') {
     return null
   }
-  if ((provider === 'linear' || provider === 'jira') && type !== 'issue') {
+  if ((provider === 'linear' || provider === 'jira' || provider === 'plane') && type !== 'issue') {
     return null
   }
   if (type === 'mr' && provider !== 'gitlab') {
@@ -50,8 +51,14 @@ export function normalizeWorkspaceAttachment(value: unknown): WorkspaceAttachmen
     return null
   }
   const identifier =
-    nonEmpty(raw.identifier) ?? nonEmpty(raw.linearIdentifier) ?? nonEmpty(raw.jiraIdentifier)
-  if (raw.number === 0 && (!identifier || (provider !== 'linear' && provider !== 'jira'))) {
+    nonEmpty(raw.identifier) ??
+    nonEmpty(raw.linearIdentifier) ??
+    nonEmpty(raw.jiraIdentifier) ??
+    nonEmpty(raw.planeIdentifier)
+  if (
+    raw.number === 0 &&
+    (!identifier || (provider !== 'linear' && provider !== 'jira' && provider !== 'plane'))
+  ) {
     return null
   }
   if (raw.url !== undefined) {
@@ -77,6 +84,7 @@ export function normalizeWorkspaceAttachment(value: unknown): WorkspaceAttachmen
     ...(nonEmpty(raw.repoId) ? { repoId: nonEmpty(raw.repoId) } : {}),
     ...(nonEmpty(raw.linearIdentifier) ? { linearIdentifier: nonEmpty(raw.linearIdentifier) } : {}),
     ...(nonEmpty(raw.jiraIdentifier) ? { jiraIdentifier: nonEmpty(raw.jiraIdentifier) } : {}),
+    ...(nonEmpty(raw.planeIdentifier) ? { planeIdentifier: nonEmpty(raw.planeIdentifier) } : {}),
     ...(nonEmpty(raw.linearWorkspaceId)
       ? { linearWorkspaceId: nonEmpty(raw.linearWorkspaceId) }
       : {}),
@@ -88,12 +96,13 @@ export function normalizeWorkspaceAttachment(value: unknown): WorkspaceAttachmen
   const linkedItem = normalizeWorkspaceLinkedItem({
     ...item,
     title: item.title ?? identifier ?? String(item.number),
-    jiraIdentifier: item.jiraIdentifier ?? (provider === 'jira' ? identifier : undefined)
+    jiraIdentifier: item.jiraIdentifier ?? (provider === 'jira' ? identifier : undefined),
+    planeIdentifier: item.planeIdentifier ?? (provider === 'plane' ? identifier : undefined)
   })
   if (
     context &&
     context.provider === provider &&
-    (provider !== 'jira' ||
+    ((provider !== 'jira' && provider !== 'plane') ||
       (linkedItem && isWorkspaceLinkedItemSourceContextMatch(linkedItem, context)))
   ) {
     item.taskSourceContext = context
@@ -105,8 +114,12 @@ function attachmentIdentity(item: WorkspaceAttachment): string {
   return JSON.stringify([
     item.provider,
     item.type,
-    item.provider === 'linear' || item.provider === 'jira'
-      ? (item.identifier ?? item.linearIdentifier ?? item.jiraIdentifier ?? item.number)
+    item.provider === 'linear' || item.provider === 'jira' || item.provider === 'plane'
+      ? (item.identifier ??
+        item.linearIdentifier ??
+        item.jiraIdentifier ??
+        item.planeIdentifier ??
+        item.number)
       : item.number
   ])
 }
@@ -131,6 +144,7 @@ export function getWorkspaceAttachmentUrlScope(item: WorkspaceAttachment): strin
     return (
       url.origin +
       url.pathname
+        .replace(/\/projects\/[^/]+\/(?:issues|work-items)\/[^/]+(?:\/.*)?$/i, '')
         .replace(
           /\/(?:pull|pulls|issues|merge_requests|pull-requests|pullrequest|browse|issue|-\/work_items)\/[^/]+(?:\/.*)?$/,
           ''
@@ -298,6 +312,8 @@ export function toWorkspaceLinkedItem(
     ...item,
     linearIdentifier:
       item.linearIdentifier ?? (item.provider === 'linear' ? item.identifier : undefined),
-    jiraIdentifier: item.jiraIdentifier ?? (item.provider === 'jira' ? item.identifier : undefined)
+    jiraIdentifier: item.jiraIdentifier ?? (item.provider === 'jira' ? item.identifier : undefined),
+    planeIdentifier:
+      item.planeIdentifier ?? (item.provider === 'plane' ? item.identifier : undefined)
   })
 }

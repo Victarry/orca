@@ -1,4 +1,5 @@
 import { parseJiraIssueUrl } from '../jira/jira-issue-url'
+import { getPlaneSiteIdentity, parsePlaneIssueUrl } from '../plane/plane-issue-url'
 import { getWorkspaceSourceProvider } from '../new-workspace/workspace-source'
 import type { TaskSourceContext } from '../work-items/task-source-context'
 import type { WorkspaceLinkedItem } from '../worktree/types'
@@ -17,6 +18,7 @@ function resolveLinkedItemProvider(
     title: item.title ?? '',
     ...(item.linearIdentifier ? { linearIdentifier: item.linearIdentifier } : {}),
     ...(item.jiraIdentifier ? { jiraIdentifier: item.jiraIdentifier } : {}),
+    ...(item.planeIdentifier ? { planeIdentifier: item.planeIdentifier } : {}),
     ...(item.repoId ? { repoId: item.repoId } : {})
   })
 }
@@ -35,6 +37,45 @@ export function isWorkspaceLinkedItemSourceContextMatch(
   const itemProvider = resolveLinkedItemProvider(item)
   if (itemProvider !== context.provider) {
     return false
+  }
+  if (itemProvider === 'plane') {
+    const identity = context.providerIdentity
+    const itemUrl = parsePlaneIssueUrl(item.url)
+    if (
+      item.type !== 'issue' ||
+      item.number !== 0 ||
+      identity?.provider !== 'plane' ||
+      !identity.siteId ||
+      !identity.baseUrl ||
+      !identity.workspaceSlug ||
+      !itemUrl
+    ) {
+      return false
+    }
+    const siteIdentity = getPlaneSiteIdentity({
+      baseUrl: identity.baseUrl,
+      workspaceSlug: identity.workspaceSlug
+    })
+    if (
+      !siteIdentity ||
+      itemUrl.origin !== siteIdentity.origin ||
+      itemUrl.basePath !== siteIdentity.basePath ||
+      itemUrl.workspaceSlug.toLowerCase() !== siteIdentity.workspaceSlug
+    ) {
+      return false
+    }
+    if (itemUrl.kind === 'browse' && item.planeIdentifier) {
+      if (item.planeIdentifier.toUpperCase() !== itemUrl.issueKey) {
+        return false
+      }
+      if (identity.projectKey) {
+        const projectKey = itemUrl.issueKey.slice(0, itemUrl.issueKey.lastIndexOf('-'))
+        if (identity.projectKey.toUpperCase() !== projectKey) {
+          return false
+        }
+      }
+    }
+    return true
   }
   if (itemProvider !== 'jira') {
     return true

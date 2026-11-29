@@ -1,4 +1,5 @@
 import type { RuntimeJiraCommands } from '../integrations/jira/runtime-jira-commands'
+import type { RuntimePlaneCommands } from '../integrations/plane/runtime-plane-commands'
 import type { RuntimeEmulatorCommands } from '../emulator/runtime-emulator-commands'
 
 type PublicMethods<T> = Pick<T, keyof T>
@@ -29,6 +30,24 @@ export const JIRA_ASYNC_COMMAND_NAMES = [
   'jiraListTransitions',
   'jiraGetProjectStatusOrder'
 ] as const satisfies readonly Exclude<keyof RuntimeJiraCommands, 'jiraCancelGenerateIssueSummary'>[]
+
+export const PLANE_ASYNC_COMMAND_NAMES = [
+  'planeConnect',
+  'planeDisconnect',
+  'planeSelectSite',
+  'planeStatus',
+  'planeTestConnection',
+  'planeListProjects',
+  'planeListStates',
+  'planeListLabels',
+  'planeListMembers',
+  'planeListIssues',
+  'planeGetIssue',
+  'planeIssueComments',
+  'planeCreateIssue',
+  'planeUpdateIssue',
+  'planeAddIssueComment'
+] as const satisfies readonly (keyof RuntimePlaneCommands)[]
 
 export const EMULATOR_COMMAND_NAMES = [
   'emulatorTap',

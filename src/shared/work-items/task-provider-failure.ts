@@ -41,6 +41,20 @@ export type TaskProviderErrorCode =
   | 'jira.incompleteProjectPage'
   | 'jira.projectListLimit'
   | 'jira.invalidCloudId'
+  | 'plane.notConnected'
+  | 'plane.credentialsRequired'
+  | 'plane.invalidBaseUrl'
+  | 'plane.invalidWorkspaceSlug'
+  | 'plane.apiKeyRequired'
+  | 'plane.connectionFailed'
+  | 'plane.projectRequired'
+  | 'plane.titleRequired'
+  | 'plane.issueKeyRequired'
+  | 'plane.updatesRequired'
+  | 'plane.commentBodyRequired'
+  | 'plane.createFailed'
+  | 'plane.updateFailed'
+  | 'plane.commentFailed'
 
 export function taskProviderFailure(
   errorCode: TaskProviderErrorCode,
