@@ -195,6 +195,13 @@ describe('bot folder names', () => {
     expect(connectorStateFolder('lark', userData, envPaths)).toBe(join(userData, 'lark'))
   })
 
+  it('keeps the personal dev orca-plane-dev profile bots isolated from ~/.orca/bots', () => {
+    const appData = join('home', 'me', 'Library', 'Application Support')
+    const home = join('home', 'me')
+    expect(botsRootFolder({ userData: join(appData, 'orca-plane-dev'), appData, home })).toBe(
+      join(appData, 'orca-plane-dev', 'bots')
+    )
+  })
   it('names only the local bots root group as the Bots group', () => {
     const root = join('home', 'me', '.orca', 'bots')
     expect(isBotsProjectGroup({ parentPath: root, connectionId: null }, root)).toBe(true)

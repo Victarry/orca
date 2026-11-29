@@ -6,6 +6,12 @@ import {
   getRuntimeMetadataPath,
   type RuntimeMetadata
 } from '../../../shared/remote-runtime/bootstrap/runtime-bootstrap'
+import {
+  DEFAULT_ORCA_USER_DATA_DIR_NAME,
+  isPersonalDevExecutablePath,
+  PERSONAL_DEV_USER_DATA_DIR_NAME
+} from '../../../shared/app-lifecycle/identity/personal-dev-identity'
+import { readPackagedCliUserDataDirName } from '../../cli-version'
 import { runtimeAccessDeniedError } from '../connection/runtime-access-denied'
 import { RuntimeClientError } from '../connection/types'
 
@@ -69,23 +75,51 @@ function shouldReportDenial(path: string): boolean {
   }
 }
 
+export type PlatformUserDataPathOptions = {
+  userDataDirName?: string
+  cliRuntimeDir?: string
+  argvScriptPath?: string
+  execPath?: string
+}
+
+/** Resolve the bundled app's default profile folder (`orca-plane-dev` for Personal Dev, `orca` otherwise). */
+export function resolveDefaultUserDataDirName(options: PlatformUserDataPathOptions = {}): string {
+  if (options.userDataDirName) {
+    return options.userDataDirName
+  }
+  const packagedDirName = readPackagedCliUserDataDirName(options.cliRuntimeDir)
+  if (packagedDirName) {
+    return packagedDirName
+  }
+  if (
+    isPersonalDevExecutablePath(options.argvScriptPath ?? process.argv[1]) ||
+    isPersonalDevExecutablePath(options.execPath ?? process.execPath)
+  ) {
+    return PERSONAL_DEV_USER_DATA_DIR_NAME
+  }
+  return DEFAULT_ORCA_USER_DATA_DIR_NAME
+}
+
 export function getDefaultUserDataPath(
   platform: NodeJS.Platform = process.platform,
-  homeDir = homedir()
+  homeDir = homedir(),
+  options?: PlatformUserDataPathOptions
 ): string {
   if (process.env.ORCA_USER_DATA_PATH) {
     return process.env.ORCA_USER_DATA_PATH
   }
-  return getPlatformUserDataPath(platform, homeDir)
+  return getPlatformUserDataPath(platform, homeDir, options)
 }
 
 /** The packaged app's own default profile, ignoring any CLI override. */
 export function getPlatformUserDataPath(
   platform: NodeJS.Platform = process.platform,
-  homeDir = homedir()
+  homeDir = homedir(),
+  options?: PlatformUserDataPathOptions
 ): string {
+  const dirName = resolveDefaultUserDataDirName(options)
   if (platform === 'darwin') {
-    return join(homeDir, 'Library', 'Application Support', 'orca')
+    return join(homeDir, 'Library', 'Application Support', dirName)
   }
   if (platform === 'win32') {
     const appData = process.env.APPDATA
@@ -95,8 +129,8 @@ export function getPlatformUserDataPath(
         'APPDATA is not set, so the Orca runtime metadata path cannot be resolved.'
       )
     }
-    return join(appData, 'orca')
+    return join(appData, dirName)
   }
   // Match Electron’s packaged userData path.
-  return join(process.env.XDG_CONFIG_HOME || join(homeDir, '.config'), 'orca')
+  return join(process.env.XDG_CONFIG_HOME || join(homeDir, '.config'), dirName)
 }

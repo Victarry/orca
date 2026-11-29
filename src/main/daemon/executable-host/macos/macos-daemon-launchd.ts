@@ -2,6 +2,10 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { getAppEnvironment } from '../../../../shared/app-lifecycle/app-environment'
+import {
+  isPackagedPersonalDevApp,
+  PERSONAL_DEV_APP_ID
+} from '../../../../shared/app-lifecycle/identity/personal-dev-identity'
 import { LOCAL_BUILD_COMPATIBILITY_CONTRACT } from '../../../../shared/remote-runtime/orcad-distribution/local-build-compatibility-contract'
 import { NODE_RUNTIME_DARWIN_MINIMUM_OS } from '../../../../shared/node-runtime/node-runtime-pin'
 import { runProcess } from '@orca/process-host'
@@ -88,7 +92,14 @@ function buildMacDaemonLaunchJob(
     KeepAlive: false,
     AbandonProcessGroup: true,
     // Associate plist-launched jobs with Orca for Local Network access.
-    AssociatedBundleIdentifiers: [LOCAL_BUILD_COMPATIBILITY_CONTRACT.appId],
+    AssociatedBundleIdentifiers: [
+      isPackagedPersonalDevApp({
+        isPackaged: getAppEnvironment().isPackaged(),
+        execPath: process.execPath
+      })
+        ? PERSONAL_DEV_APP_ID
+        : LOCAL_BUILD_COMPATIBILITY_CONTRACT.appId
+    ],
     ProcessType: 'Interactive',
     // launchd disables cloud-file downloads for jobs unless asked; shells need them like Terminal.app.
     MaterializeDatalessFiles: true,

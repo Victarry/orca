@@ -184,7 +184,16 @@ const extraMetadata = buildElectronBuilderExtraMetadata({
 })
 // Separate dev-channel repos: 24 hourly tags/day would evict stable/RC from the ten-entry release feed; isolate adhoc from hourly subscribers too.
 const devChannelRepo = isHourlyChannel ? 'orca-hourly' : isAdhocChannel ? 'orca-adhoc' : null
-const appId = 'com.stablyai.orca'
+const isPersonalDev =
+  !isMacRelease && !isWinDevChannel && !isLinuxDevChannel && process.env.ORCA_PERSONAL_DEV === '1'
+const appId = isPersonalDev ? 'com.stablyai.orca.plane-dev' : 'com.stablyai.orca'
+const productName = isPersonalDev ? 'Orca Plane Dev' : 'Orca'
+const personalDevUserDataDirName = 'orca-plane-dev'
+const effectiveBuildVersion = devChannelBuildVersion ?? localBuildVersion
+const extraMetadata = {
+  ...(effectiveBuildVersion ? { version: effectiveBuildVersion } : {}),
+  ...(isPersonalDev ? { productName } : {})
+}
 const featureWallResources = {
   from: 'resources/onboarding/feature-wall',
   to: 'onboarding/feature-wall'
@@ -343,8 +352,10 @@ const ORCA_MAC_TEAM_ID = '6CX3WHS9HZ'
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
   appId,
-  productName: 'Orca',
-  protocols: [{ name: 'Orca', schemes: ['orca'] }],
+  productName,
+  protocols: isPersonalDev
+    ? [{ name: productName, schemes: ['orca-plane-dev'] }]
+    : [{ name: 'Orca', schemes: ['orca'] }],
   releaseInfo: createUpdateManifestReleaseInfo(),
   toolsets: { appimage: '1.0.3' },
   // Temporary while on SignPath quota: omit the INTEGRITY/ELECTRONASAR resource from Orca.exe
@@ -377,6 +388,7 @@ module.exports = {
     '!.tmp{,/**/*}',
     '!.mcp.json',
     '!docs{,/**/*}',
+    '!scripts{,/**/*}',
     '!mobile{,/**/*}',
     '!native{,/**/*}',
     '!skills{,/**/*}',
@@ -659,9 +671,20 @@ module.exports = {
           // Source archives can still produce a signed build with an explicit version.
         }
       }
-      writeMacBuildCompatibility(resourcesDir, { version, commit, architecture })
+      writeMacBuildCompatibility(resourcesDir, {
+        version,
+        commit,
+        architecture,
+        ...(isPersonalDev ? { appId } : {})
+      })
     }
-    stampPackagedCliVersion(resourcesDir, context.packager.appInfo.version)
+    stampPackagedCliVersion(
+      resourcesDir,
+      context.packager.appInfo.version,
+      isPersonalDev
+        ? { orcaAppId: appId, orcaUserDataDirName: personalDevUserDataDirName }
+        : undefined
+    )
     // Before the prune, which drops the copied packages' type declarations too.
     copyPackagedTranscribeCpp(
       readPackage,
@@ -953,7 +976,10 @@ module.exports = {
       '/Contents/MacOS/orca-(notification-status|keyboard-layout|process-footprint|socket-owner|provider-exec)$',
       ...macTerminalHostSignIgnore
     ],
-    extendInfo: macUsageDescriptions,
+    extendInfo: {
+      ...macUsageDescriptions,
+      ...(isPersonalDev ? { CFBundleDisplayName: productName } : {})
+    },
     // Local macOS builds need no release credentials; hardening/notarization stay on explicit release paths.
     hardenedRuntime: isMacRelease,
     // Dev notarization preserves TCC identifier/team identity across cdhash changes; unticketed hourly updates otherwise lose folder grants with EPERM and no prompt.
@@ -1019,7 +1045,9 @@ module.exports = {
   // silently downgrading to ad-hoc artifacts that look shippable in CI logs.
   forceCodeSigning: isMacRelease,
   dmg: {
-    artifactName: 'orca-macos-${arch}.${ext}',
+    artifactName: isPersonalDev
+      ? 'orca-plane-dev-macos-${arch}.${ext}'
+      : 'orca-macos-${arch}.${ext}',
     // LZFSE (macOS 10.11+, app requires 13.4+) is smaller and faster to mount than UDZO.
     format: 'ULFO'
   },
@@ -1138,14 +1166,17 @@ module.exports = {
   }
 }
 
-// Stamp the effective channel version where node-mode CLI code can read it.
-function stampPackagedCliVersion(resourcesDir, version) {
+// Stamp the effective channel version (and optional fork profile metadata) where node-mode CLI code can read it.
+function stampPackagedCliVersion(resourcesDir, version, metadata = {}) {
   const packageJsonPath = join(resourcesDir, 'app.asar.unpacked', 'out', 'package.json')
   if (!existsSync(packageJsonPath)) {
     throw new Error(`Missing unpacked CLI package boundary: ${packageJsonPath}`)
   }
   const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf8'))
-  writeFileSync(packageJsonPath, `${JSON.stringify({ ...packageJson, version }, null, 2)}\n`)
+  writeFileSync(
+    packageJsonPath,
+    `${JSON.stringify({ ...packageJson, version, ...metadata }, null, 2)}\n`
+  )
 }
 
 function chmodUnixCliLaunchers(resourcesDir, electronPlatformName) {

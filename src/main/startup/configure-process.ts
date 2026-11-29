@@ -13,6 +13,7 @@ import { readHttp1CompatibilityMarker } from './network-compatibility/http1-comp
 import { checkServeUserDataPath } from './serve-launch/serve-user-data-path-guard'
 import { stampRuntimeSourceEnv } from '../../shared/remote-runtime/host-catalog/runtime-source-env'
 import { isCurrentLinuxWaylandSession } from './linux-display/current-linux-wayland-session'
+import { applyPersonalDevUserDataPath } from './profile-startup/personal-dev-user-data'
 import {
   hasMissingProfileStateDatabaseWithRetainedAuthority,
   readActiveProfileId,
@@ -221,6 +222,7 @@ export function configureDevUserDataPath(isDev: boolean): void {
   }
 
   if (!isDev) {
+    applyPersonalDevUserDataPath(app)
     return
   }
   const overrideUserDataPath = process.env.ORCA_DEV_USER_DATA_PATH
