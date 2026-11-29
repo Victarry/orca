@@ -2,10 +2,24 @@
 // One-click local macOS build, signing, isolated dev / backed-up prod install, and rollback script.
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createLocalBuildVersion } from '../config/scripts/desktop-distribution/macos/build-mac-local.mjs'
+import {
+  formatElapsedSeconds,
+  inspectStagedBundle,
+  mergeEnv,
+  printPlan,
+  runChecked,
+  signAdHocOuterApp,
+  swapBundleAtomically,
+  validateStagedBundleMetadata,
+  verifyPackagedApp,
+  verifyStagedBundleReady
+} from './personal-build-mac-staged.mjs'
+
+export { validateStagedBundleMetadata }
 
 export const DEFAULT_SIGN_IDENTITY = 'Orca Personal Local Sign'
 export const APPLICATIONS_DIR = '/Applications'
@@ -20,7 +34,10 @@ export const QUICK_REGRESSION_TESTS = [
   'src/shared/plane/plane-issue-url.test.ts',
   'src/main/plane/plane-api-client.test.ts',
   'src/main/plane/plane-trigger-checker.test.ts',
-  'src/cli/plane/plane.test.ts'
+  'src/cli/plane/plane.test.ts',
+  'src/shared/worktree/row-display/card-properties.test.ts',
+  'src/main/persistence/loading-store/profile-loading/normalize-loaded-ui-state.test.ts',
+  'src/renderer/src/components/sidebar/workspace-card/details/plane-issue-card-display.test.tsx'
 ]
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -39,7 +56,9 @@ export function formatUsage() {
     '',
     'Options / 选项:',
     '  --channel <dev|prod>       Build/install channel (default: dev / 默认 dev，避免误覆盖日常版)',
-    '  --install                  Install built .app into /Applications/ (default: dist/ only)',
+    '  --install                  Build & install .app into /Applications/ (default: stage in dist/ only)',
+    '  --install-only             Skip build/tests; verify staged dist/ .app and atomically install it',
+    '  --allow-commit-mismatch    With --install-only: permit installing a staged bundle from another HEAD',
     '  --rollback                 Prod only: restore /Applications/Orca.prev.app -> /Applications/Orca.app',
     `  --sign-identity "<name>"   Signing identity (env ORCA_PERSONAL_SIGN_IDENTITY -> "${DEFAULT_SIGN_IDENTITY}" -> "-")`,
     '  --skip-tests               Skip quick regression unit tests before building',
@@ -49,7 +68,9 @@ export function formatUsage() {
     'Examples / 示例:',
     '  node scripts/personal-build-mac.mjs --channel dev --dry-run',
     '  node scripts/personal-build-mac.mjs --channel dev --install',
-    '  node scripts/personal-build-mac.mjs --channel prod --install',
+    '  # Two-step minimal-downtime Prod upgrade / 最小断连窗口升级正式版两步法:',
+    '  node scripts/personal-build-mac.mjs --channel prod',
+    '  node scripts/personal-build-mac.mjs --channel prod --install-only',
     '  node scripts/personal-build-mac.mjs --channel prod --rollback'
   ].join('\n')
 }
@@ -91,6 +112,8 @@ export function parsePersonalBuildArgs(argv, env = process.env) {
   const options = {
     channel: 'dev',
     install: false,
+    installOnly: false,
+    allowCommitMismatch: false,
     rollback: false,
     signIdentity: env.ORCA_PERSONAL_SIGN_IDENTITY?.trim() || null,
     skipTests: false,
@@ -106,6 +129,10 @@ export function parsePersonalBuildArgs(argv, env = process.env) {
       options.help = true
     } else if (arg === '--install') {
       options.install = true
+    } else if (arg === '--install-only') {
+      options.installOnly = true
+    } else if (arg === '--allow-commit-mismatch') {
+      options.allowCommitMismatch = true
     } else if (arg === '--rollback') {
       options.rollback = true
     } else if (arg === '--skip-tests') {
@@ -144,6 +171,15 @@ export function parsePersonalBuildArgs(argv, env = process.env) {
   }
   if (options.rollback && options.install) {
     throw new Error('--rollback cannot be combined with --install.')
+  }
+  if (options.rollback && options.installOnly) {
+    throw new Error('--rollback cannot be combined with --install-only.')
+  }
+  if (options.install && options.installOnly) {
+    throw new Error('--install-only cannot be combined with --install.')
+  }
+  if (options.allowCommitMismatch && !options.installOnly) {
+    throw new Error('--allow-commit-mismatch is only supported with --install-only.')
   }
   return options
 }
@@ -251,7 +287,9 @@ export function buildPersonalMacPlan({
   const distAppPath = resolve(repoRoot, channelConfig.distAppRelativePath)
   const distDmgPath = resolve(repoRoot, channelConfig.distDmgRelativePath)
   const verificationAppPath =
-    options.rollback || options.install ? channelConfig.installAppPath : distAppPath
+    options.rollback || options.install || options.installOnly
+      ? channelConfig.installAppPath
+      : distAppPath
 
   if (options.rollback) {
     return {
@@ -266,6 +304,41 @@ export function buildPersonalMacPlan({
         `Atomically restore ${channelConfig.backupAppPath} -> ${channelConfig.installAppPath}`,
         `Verify codesign --verify --strict "${channelConfig.installAppPath}"`,
         `Smoke test "${channelConfig.installAppPath}/Contents/Resources/bin/orca" plane --help`
+      ]
+    }
+  }
+
+  if (options.installOnly) {
+    const commitRule = options.allowCommitMismatch
+      ? 'commit mismatch allowed via --allow-commit-mismatch'
+      : `commit=${buildIdentity.commit}`
+    return {
+      mode: 'install-only',
+      channel: channelConfig.channel,
+      targetArch,
+      appId: channelConfig.appId,
+      productName: channelConfig.productName,
+      userDataDirName: channelConfig.userDataDirName,
+      commit: buildIdentity.commit,
+      allowCommitMismatch: options.allowCommitMismatch,
+      distAppPath,
+      distDmgPath,
+      installAppPath: channelConfig.installAppPath,
+      backupAppPath: channelConfig.backupAppPath,
+      verificationAppPath,
+      steps: [
+        `Validate staged bundle exists at ${distAppPath}`,
+        `Verify Info.plist CFBundleIdentifier === "${channelConfig.appId}" and orca-local-build.json matches channel=${channelConfig.channel}, arch=${targetArch} (${commitRule})`,
+        `Verify staged bundle signature via codesign --verify --deep --strict "${distAppPath}"`,
+        `Check ${channelConfig.installAppPath} is not running (never force-kill)`,
+        ...(channelConfig.backupAppPath
+          ? [
+              `Backup existing ${channelConfig.installAppPath} -> ${channelConfig.backupAppPath} via ditto`
+            ]
+          : []),
+        `Atomically install ${distAppPath} -> ${channelConfig.installAppPath} via ditto`,
+        `Verify codesign --verify --strict "${channelConfig.installAppPath}"`,
+        `Smoke test env -u ORCA_CLI_COMMAND -u ORCA_USER_DATA_PATH "${channelConfig.installAppPath}/Contents/Resources/bin/orca" plane --help`
       ]
     }
   }
@@ -297,7 +370,7 @@ export function buildPersonalMacPlan({
     'Ensure Electron native runtime (pnpm run ensure:electron-runtime)',
     `Package macOS ${targetArch} bundle & DMG via electron-builder (appId=${channelConfig.appId}, productName="${channelConfig.productName}", version=${buildIdentity.version})`,
     identityInfo.mode === 'certificate'
-      ? `Verify Keychain certificate signature ("${identityInfo.identity}")`
+      ? `Verify batched Keychain certificate signature ("${identityInfo.identity}", timestamp=none)`
       : 'Seal modified Helper.app plists & outer .app with ad-hoc ("-") signature',
     ...(options.install
       ? [
@@ -309,7 +382,9 @@ export function buildPersonalMacPlan({
             : []),
           `Atomically install ${distAppPath} -> ${channelConfig.installAppPath} via ditto`
         ]
-      : []),
+      : [
+          `Stage signed bundle at ${distAppPath} (deploy later via --channel ${channelConfig.channel} --install-only)`
+        ]),
     `Verify codesign --verify --strict "${verificationAppPath}"`,
     `Smoke test env -u ORCA_CLI_COMMAND -u ORCA_USER_DATA_PATH "${verificationAppPath}/Contents/Resources/bin/orca" plane --help`
   ]
@@ -357,108 +432,6 @@ function readCurrentBuildIdentity(repoRoot) {
   return { commit, version: createLocalBuildVersion(packageJson.version, Date.now(), commit) }
 }
 
-function mergeEnv(baseEnv, overrides) {
-  const next = { ...baseEnv }
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === null || value === undefined) {
-      delete next[key]
-    } else {
-      next[key] = value
-    }
-  }
-  return next
-}
-
-function runChecked(command, args, { cwd = REPO_ROOT, env = process.env } = {}) {
-  const result = spawnSync(command, args, { cwd, env, stdio: 'inherit' })
-  if (result.error) {
-    throw result.error
-  }
-  if (result.signal) {
-    throw new Error(`${command} terminated by signal ${result.signal}`)
-  }
-  if (result.status !== 0) {
-    throw new Error(`${command} ${args.join(' ')} exited with status ${result.status}`)
-  }
-}
-
-function signAdHocOuterApp(appPath, repoRoot) {
-  const entitlements = join(repoRoot, 'resources', 'build', 'entitlements.mac.plist')
-  const frameworksDir = join(appPath, 'Contents', 'Frameworks')
-  if (existsSync(frameworksDir)) {
-    for (const entry of readdirSync(frameworksDir, { withFileTypes: true })) {
-      if (entry.isDirectory() && entry.name.includes('Helper') && entry.name.endsWith('.app')) {
-        runChecked('codesign', [
-          '--force',
-          '--sign',
-          '-',
-          '--entitlements',
-          entitlements,
-          join(frameworksDir, entry.name)
-        ])
-      }
-    }
-  }
-  // Omit --deep so nested Orca Agents.app and Orca Computer Use.app keep their signatures & entitlements.
-  runChecked('codesign', ['--force', '--sign', '-', '--entitlements', entitlements, appPath])
-}
-
-function verifyPackagedApp(appPath) {
-  console.log(`[personal-build] Verifying code signature: ${appPath}`)
-  runChecked('codesign', ['--verify', '--strict', appPath])
-  const cliPath = join(appPath, 'Contents', 'Resources', 'bin', 'orca')
-  console.log(`[personal-build] Smoke testing packaged CLI: ${cliPath} plane --help`)
-  const probe = spawnSync(cliPath, ['plane', '--help'], {
-    env: mergeEnv(process.env, { ORCA_CLI_COMMAND: null, ORCA_USER_DATA_PATH: null }),
-    encoding: 'utf8'
-  })
-  if (probe.error || probe.status !== 0) {
-    throw new Error(
-      `Packaged CLI smoke test failed (${probe.status ?? 'error'}): ${probe.stderr || probe.error?.message || ''}`
-    )
-  }
-  if (!probe.stdout.includes('orca plane')) {
-    throw new Error(`Unexpected CLI smoke test output from ${cliPath} plane --help`)
-  }
-  console.log('[personal-build] CLI smoke test passed.')
-}
-
-function swapBundleAtomically(sourceAppPath, targetAppPath, { copySource }) {
-  const parentDir = dirname(targetAppPath)
-  const baseName = targetAppPath.slice(parentDir.length + 1)
-  const stagingPath = copySource
-    ? join(parentDir, `.${baseName}.staging.${process.pid}`)
-    : sourceAppPath
-  const displacedPath = join(parentDir, `.${baseName}.old.${process.pid}`)
-  rmSync(displacedPath, { recursive: true, force: true })
-  if (copySource) {
-    rmSync(stagingPath, { recursive: true, force: true })
-  }
-  try {
-    if (copySource) {
-      runChecked('ditto', [sourceAppPath, stagingPath])
-      runChecked('codesign', ['--verify', '--strict', stagingPath])
-    }
-    const hadTarget = existsSync(targetAppPath)
-    if (hadTarget) {
-      renameSync(targetAppPath, displacedPath)
-    }
-    try {
-      renameSync(stagingPath, targetAppPath)
-    } catch (swapError) {
-      if (hadTarget && existsSync(displacedPath) && !existsSync(targetAppPath)) {
-        renameSync(displacedPath, targetAppPath)
-      }
-      throw swapError
-    }
-    rmSync(displacedPath, { recursive: true, force: true })
-  } finally {
-    if (copySource) {
-      rmSync(stagingPath, { recursive: true, force: true })
-    }
-  }
-}
-
 function installBundle(distAppPath, channelConfig) {
   assertAppNotRunning(channelConfig.installAppPath, readRunningProcessesOutput())
   if (channelConfig.backupAppPath && existsSync(channelConfig.installAppPath)) {
@@ -466,11 +439,15 @@ function installBundle(distAppPath, channelConfig) {
       `[personal-build] Backing up ${channelConfig.installAppPath} -> ${channelConfig.backupAppPath}`
     )
     swapBundleAtomically(channelConfig.installAppPath, channelConfig.backupAppPath, {
-      copySource: true
+      copySource: true,
+      cwd: REPO_ROOT
     })
   }
   console.log(`[personal-build] Installing ${distAppPath} -> ${channelConfig.installAppPath}`)
-  swapBundleAtomically(distAppPath, channelConfig.installAppPath, { copySource: true })
+  swapBundleAtomically(distAppPath, channelConfig.installAppPath, {
+    copySource: true,
+    cwd: REPO_ROOT
+  })
 }
 
 function rollbackProdBundle(channelConfig) {
@@ -481,47 +458,17 @@ function rollbackProdBundle(channelConfig) {
     psOutput: readRunningProcessesOutput()
   })
   swapBundleAtomically(channelConfig.backupAppPath, channelConfig.installAppPath, {
-    copySource: false
+    copySource: false,
+    cwd: REPO_ROOT
   })
   console.log(
     `[personal-build] Rolled back ${channelConfig.backupAppPath} -> ${channelConfig.installAppPath}`
   )
-  verifyPackagedApp(channelConfig.installAppPath)
-}
-
-function printPlan(plan) {
-  const rows = [
-    ['mode', plan.mode],
-    ['channel', plan.channel],
-    ['arch', plan.targetArch],
-    ...(plan.appId
-      ? [
-          ['appId', plan.appId],
-          ['productName', plan.productName],
-          ['userData', `~/Library/Application Support/${plan.userDataDirName}`],
-          ['version', plan.version],
-          ['signing', `${plan.signing.identity} (${plan.signing.mode}, ${plan.signing.source})`],
-          ['dist .app', plan.distAppPath],
-          ['dist .dmg', plan.distDmgPath]
-        ]
-      : []),
-    ...(plan.installAppPath ? [['install to', plan.installAppPath]] : []),
-    ...(plan.backupAppPath ? [['backup path', plan.backupAppPath]] : [])
-  ]
-  console.log('[personal-build] Execution plan:')
-  for (const [label, value] of rows) {
-    console.log(`  ${`${label}:`.padEnd(13)} ${value}`)
-  }
-  console.log('  steps:')
-  for (const [index, step] of plan.steps.entries()) {
-    console.log(`    ${index + 1}. ${step}`)
-  }
-  if (plan.signing?.hint) {
-    console.log(`\n${plan.signing.hint}`)
-  }
+  verifyPackagedApp(channelConfig.installAppPath, REPO_ROOT)
 }
 
 export function main(argv = process.argv.slice(2), env = process.env) {
+  const startedAt = performance.now()
   const options = parsePersonalBuildArgs(argv, env)
   if (options.help) {
     console.log(formatUsage())
@@ -532,24 +479,45 @@ export function main(argv = process.argv.slice(2), env = process.env) {
   }
   const targetArch = process.arch === 'x64' ? 'x64' : 'arm64'
   const channelConfig = resolveChannelConfig(options.channel, targetArch)
-  const identityInfo = resolveSigningIdentity({
-    explicitIdentity: options.signIdentity,
-    securityOutput: process.platform === 'darwin' ? readInstalledCodesigningOutput() : ''
-  })
+  const buildIdentity = readCurrentBuildIdentity(REPO_ROOT)
+  const identityInfo =
+    options.rollback || options.installOnly
+      ? null
+      : resolveSigningIdentity({
+          explicitIdentity: options.signIdentity,
+          securityOutput: process.platform === 'darwin' ? readInstalledCodesigningOutput() : ''
+        })
   const plan = buildPersonalMacPlan({
     options,
     channelConfig,
     identityInfo,
-    buildIdentity: readCurrentBuildIdentity(REPO_ROOT),
+    buildIdentity,
     targetArch,
     repoRoot: REPO_ROOT
   })
-  printPlan(plan)
+  const stagedInspection = options.installOnly ? inspectStagedBundle(plan.distAppPath) : null
+  printPlan(plan, stagedInspection)
   if (options.dryRun) {
     return 0
   }
   if (options.rollback) {
     rollbackProdBundle(channelConfig)
+    return 0
+  }
+  if (options.installOnly) {
+    verifyStagedBundleReady({
+      distAppPath: plan.distAppPath,
+      channelConfig,
+      targetArch,
+      expectedCommit: buildIdentity.commit,
+      allowCommitMismatch: options.allowCommitMismatch,
+      cwd: REPO_ROOT
+    })
+    installBundle(plan.distAppPath, channelConfig)
+    verifyPackagedApp(channelConfig.installAppPath, REPO_ROOT)
+    console.log(
+      `[personal-build] Install-only deployment completed in ${formatElapsedSeconds(startedAt)}.`
+    )
     return 0
   }
   if (identityInfo.mode === 'certificate' && !identityInfo.installedMatch) {
@@ -562,22 +530,20 @@ export function main(argv = process.argv.slice(2), env = process.env) {
   }
   if (!options.skipTests) {
     console.log('[personal-build] Running quick regression unit tests...')
-    runChecked('pnpm', ['run', 'build:packages'])
-    runChecked(process.execPath, [
-      'config/scripts/native-build/node-addons/ensure-native-runtime.mjs',
-      '--runtime=node'
-    ])
-    runChecked('pnpm', [
-      'exec',
-      'vitest',
-      'run',
-      '--config',
-      'config/vitest.config.ts',
-      ...QUICK_REGRESSION_TESTS
-    ])
+    runChecked('pnpm', ['run', 'build:packages'], { cwd: REPO_ROOT })
+    runChecked(
+      process.execPath,
+      ['config/scripts/native-build/node-addons/ensure-native-runtime.mjs', '--runtime=node'],
+      { cwd: REPO_ROOT }
+    )
+    runChecked(
+      'pnpm',
+      ['exec', 'vitest', 'run', '--config', 'config/vitest.config.ts', ...QUICK_REGRESSION_TESTS],
+      { cwd: REPO_ROOT }
+    )
   }
   const buildEnv = mergeEnv(process.env, plan.builderEnv)
-  runChecked('pnpm', ['run', 'build:desktop'], { env: buildEnv })
+  runChecked('pnpm', ['run', 'build:desktop'], { cwd: REPO_ROOT, env: buildEnv })
   for (const helperArgs of [
     ['config/scripts/native-build/macos/build-computer-macos.mjs', '--single-arch'],
     ['config/scripts/native-build/macos/build-keyboard-layout-macos.mjs', '--single-arch'],
@@ -589,9 +555,10 @@ export function main(argv = process.argv.slice(2), env = process.env) {
     ],
     ['config/scripts/native-build/macos/build-process-footprint-macos.mjs', '--single-arch']
   ]) {
-    runChecked(process.execPath, helperArgs, { env: buildEnv })
+    runChecked(process.execPath, helperArgs, { cwd: REPO_ROOT, env: buildEnv })
   }
-  runChecked('pnpm', ['run', 'ensure:electron-runtime'], { env: buildEnv })
+  runChecked('pnpm', ['run', 'ensure:electron-runtime'], { cwd: REPO_ROOT, env: buildEnv })
+  const packStartedAt = performance.now()
   runChecked(
     'pnpm',
     [
@@ -603,20 +570,27 @@ export function main(argv = process.argv.slice(2), env = process.env) {
       'dmg',
       `--${targetArch}`
     ],
-    { env: buildEnv }
+    { cwd: REPO_ROOT, env: buildEnv }
+  )
+  console.log(
+    `[personal-build] electron-builder packaging + signing finished in ${formatElapsedSeconds(packStartedAt)}.`
   )
   if (identityInfo.mode === 'ad-hoc') {
     signAdHocOuterApp(plan.distAppPath, REPO_ROOT)
   }
-  verifyPackagedApp(plan.distAppPath)
+  verifyPackagedApp(plan.distAppPath, REPO_ROOT)
   if (options.install) {
     installBundle(plan.distAppPath, channelConfig)
-    verifyPackagedApp(channelConfig.installAppPath)
+    verifyPackagedApp(channelConfig.installAppPath, REPO_ROOT)
   } else {
-    console.log(`[personal-build] Build complete (pass --install to deploy):`)
+    console.log('[personal-build] Build complete. Deploy with minimal downtime via:')
+    console.log(
+      `  node scripts/personal-build-mac.mjs --channel ${channelConfig.channel} --install-only`
+    )
     console.log(`  App: ${plan.distAppPath}`)
     console.log(`  DMG: ${plan.distDmgPath}`)
   }
+  console.log(`[personal-build] Total elapsed: ${formatElapsedSeconds(startedAt)}.`)
   return 0
 }
 
