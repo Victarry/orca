@@ -3,6 +3,7 @@ import { getReadonlyWorkspaceAttachments } from '../../../../../../shared/worksp
 import type { IssueInfo } from '../../../../../../shared/github/pull-requests/pull-request-types'
 import type { LinearIssue } from '../../../../../../shared/linear/issue-types'
 import { getWorktreeCardJiraIssueDisplay } from '../review/worktree-card-jira-issue-display'
+import { getWorktreeCardPlaneIssueDisplay } from '../review/worktree-card-plane-issue-display'
 import type { WorktreeCardIssueDisplay } from '../metadata/worktree-card-meta-types'
 import {
   coerceWorktreeCardVisibleTitle,
@@ -106,6 +107,7 @@ export function useWorktreeCardLinkedDetails({
         }
     : null
   const jiraIssueDisplay = getWorktreeCardJiraIssueDisplay(worktree)
+  const planeIssueDisplay = getWorktreeCardPlaneIssueDisplay(worktree)
   const visibleCardTitle = newCardStyle
     ? getWorktreeCardTitleDisplay({
         storedDisplayName: worktree.displayName,
@@ -114,6 +116,7 @@ export function useWorktreeCardLinkedDetails({
         // Fetched titles only: display fallbacks hold localized loading/unavailable placeholders.
         linearIssueTitle: linearIssue?.title,
         jiraIssueTitle: jiraIssueDisplay?.title,
+        planeIssueTitle: planeIssueDisplay?.title,
         issueTitle: issue?.title,
         reviewTitle: prDisplay?.title
       })
@@ -132,6 +135,7 @@ export function useWorktreeCardLinkedDetails({
     linearIssue,
     linearIssueDisplay,
     jiraIssueDisplay,
+    planeIssueDisplay,
     visibleCardTitle,
     isDeleting,
     isQueuedForDeletion,

@@ -34,6 +34,8 @@ export function useTaskPageSourceAvailabilityPrelude(model: TaskPageRuntimeHosts
     selectedLinearWorkspace,
     selectedJiraSiteId,
     selectedJiraSite,
+    selectedPlaneSiteId,
+    selectedPlaneSite,
     taskSource,
     runtimePreflightStatusByHostId,
     taskSourceRepoContexts,
@@ -170,8 +172,29 @@ export function useTaskPageSourceAvailabilityPrelude(model: TaskPageRuntimeHosts
   const jiraTaskSourceScopeKey = jiraTaskSourceContext
     ? getTaskSourceCacheScope(jiraTaskSourceContext)
     : providerRuntimeContextKey
+  const planeTaskSourceContext = useMemo(
+    () =>
+      normalizeTaskSourceContext({
+        provider: 'plane',
+        projectId: fallbackTaskSourceProjectId,
+        hostId: accountBackedTaskSourceHostId,
+        providerIdentity: {
+          provider: 'plane',
+          siteId: selectedPlaneSiteId && selectedPlaneSiteId !== 'all' ? selectedPlaneSiteId : null,
+          baseUrl: selectedPlaneSite?.baseUrl ?? null,
+          workspaceSlug: selectedPlaneSite?.workspaceSlug ?? null
+        },
+        accountLabel: selectedPlaneSite?.displayName ?? selectedPlaneSite?.workspaceSlug ?? null
+      }),
+    [
+      accountBackedTaskSourceHostId,
+      fallbackTaskSourceProjectId,
+      selectedPlaneSite,
+      selectedPlaneSiteId
+    ]
+  )
   const accountBackedTaskSourceHostAvailability = useMemo<TaskSourceHostAvailability[]>(() => {
-    if (taskSource !== 'linear' && taskSource !== 'jira') {
+    if (taskSource !== 'linear' && taskSource !== 'jira' && taskSource !== 'plane') {
       return []
     }
     const host = hostRegistryById.get(accountBackedTaskSourceHostId)
@@ -189,6 +212,7 @@ export function useTaskPageSourceAvailabilityPrelude(model: TaskPageRuntimeHosts
     linearTaskSourceContext,
     jiraTaskSourceContext,
     jiraTaskSourceScopeKey,
+    planeTaskSourceContext,
     accountBackedTaskSourceHostAvailability
   })
 }

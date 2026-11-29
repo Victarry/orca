@@ -1,6 +1,7 @@
 import React from 'react'
 import { EyeOff, Github, Gitlab, List } from 'lucide-react'
 import { JiraIcon } from '@/components/icons/JiraIcon'
+import { PlaneIcon } from '@/components/icons/PlaneIcon'
 import { LinearIcon } from '@/components/icons/LinearIcon'
 import {
   ContextMenu,
@@ -205,6 +206,14 @@ export function SidebarTaskNavButton(): React.JSX.Element | null {
                 onOpen={() => openTaskPage({ taskSource: 'jira' })}
               >
                 <JiraIcon className="size-3.5" />
+              </TaskProviderShortcut>
+            ) : null}
+            {visibleTaskProviders.includes('plane') ? (
+              <TaskProviderShortcut
+                label={t('plane.sidebar.openPlaneTasks', 'Open Plane tasks')}
+                onOpen={() => openTaskPage({ taskSource: 'plane' })}
+              >
+                <PlaneIcon className="size-3.5" />
               </TaskProviderShortcut>
             ) : null}
           </span>

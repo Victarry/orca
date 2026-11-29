@@ -54,6 +54,7 @@ export function WorktreeCardHoverContent({
   issue,
   linearIssue,
   jiraIssue,
+  planeIssue,
   review,
   comment,
   automationProvenance,
@@ -153,6 +154,7 @@ export function WorktreeCardHoverContent({
                 issue={issue}
                 linearIssue={linearIssue}
                 jiraIssue={jiraIssue}
+                planeIssue={planeIssue}
                 actions={taskActions}
                 onMenuOpenChange={handleIssueMenuOpenChange}
                 onOpenLink={onOpenLink}

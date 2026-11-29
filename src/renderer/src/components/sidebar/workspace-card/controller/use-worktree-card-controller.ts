@@ -172,6 +172,7 @@ export function useWorktreeCardController(props: ResolvedWorktreeCardProps) {
     linearIssue: linked.linearIssue,
     linearIssueDisplay: linked.linearIssueDisplay,
     jiraIssueDisplay: linked.jiraIssueDisplay,
+    planeIssueDisplay: linked.planeIssueDisplay,
     prDisplay: review.prDisplay,
     linkedGitLabMR: review.linkedGitLabMR,
     linkedBitbucketPR: review.linkedBitbucketPR,

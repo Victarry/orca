@@ -77,6 +77,11 @@ export function useTaskPageStoreBindings() {
   const searchJiraIssues = useAppStore((s) => s.searchJiraIssues)
   const listJiraIssues = useAppStore((s) => s.listJiraIssues)
   const checkJiraConnection = useAppStore((s) => s.checkJiraConnection)
+  const planeStatus = useAppStore((s) => s.planeStatus)
+  const planeStatusChecked = useAppStore((s) => s.planeStatusChecked)
+  const planeStatusContextKey = useAppStore((s) => s.planeStatusContextKey)
+  const selectPlaneSite = useAppStore((s) => s.selectPlaneSite)
+  const checkPlaneConnection = useAppStore((s) => s.checkPlaneConnection)
   const providerRuntimeContextKey = getProviderRuntimeContextKey(settings)
   const providerRuntimeContextKeyRef = useRef(providerRuntimeContextKey)
   // Submit handlers must fence against the current provider context immediately.
@@ -84,13 +89,16 @@ export function useTaskPageStoreBindings() {
   providerRuntimeContextKeyRef.current = providerRuntimeContextKey
   const linearStatusCurrent = linearStatusContextKey === providerRuntimeContextKey
   const jiraStatusCurrent = jiraStatusContextKey === providerRuntimeContextKey
+  const planeStatusCurrent = planeStatusContextKey === providerRuntimeContextKey
   const preflightStatusCurrent = preflightStatusContextKey === expectedPreflightContextKey
   // Why: the shared preflight follows the focused host; only a local one answers for desktop-owned repos.
   const preflightDescribesDesktop = !isEnvironmentRuntimeContextKey(expectedPreflightContextKey)
   const linearStatusReady = linearStatusCurrent && linearStatusChecked
   const jiraStatusReady = jiraStatusCurrent && jiraStatusChecked
+  const planeStatusReady = planeStatusCurrent && planeStatusChecked
   const linearConnected = linearStatusCurrent && linearStatus.connected
   const jiraConnected = jiraStatusCurrent && jiraStatus.connected
+  const planeConnected = planeStatusCurrent && planeStatus.connected
   const submitShortcutLabel = getScreenSubmitShortcutLabel()
   return {
     settings,
@@ -152,16 +160,24 @@ export function useTaskPageStoreBindings() {
     searchJiraIssues,
     listJiraIssues,
     checkJiraConnection,
+    planeStatus,
+    planeStatusChecked,
+    planeStatusContextKey,
+    selectPlaneSite,
+    checkPlaneConnection,
     providerRuntimeContextKey,
     providerRuntimeContextKeyRef,
     linearStatusCurrent,
     jiraStatusCurrent,
+    planeStatusCurrent,
     preflightStatusCurrent,
     preflightDescribesDesktop,
     linearStatusReady,
     jiraStatusReady,
+    planeStatusReady,
     linearConnected,
     jiraConnected,
+    planeConnected,
     submitShortcutLabel
   }
 }

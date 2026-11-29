@@ -36,6 +36,12 @@ export type WorktreeCardJiraIssueDisplay = {
   url: string
 }
 
+export type WorktreeCardPlaneIssueDisplay = {
+  identifier: string
+  title: string
+  url: string
+}
+
 export type WorktreeCardMetaBadgesProps = {
   referenceItems?: readonly WorkspaceAttachment[]
   referenceDetails?: WorkspaceReferenceDetailsMap
@@ -43,6 +49,7 @@ export type WorktreeCardMetaBadgesProps = {
   issue: WorktreeCardIssueDisplay | null
   linearIssue: WorktreeCardLinearIssueDisplay | null
   jiraIssue?: WorktreeCardJiraIssueDisplay | null
+  planeIssue?: WorktreeCardPlaneIssueDisplay | null
   review: WorktreeCardPrDisplay | null
   comment: string | null
   automationProvenance?: AutomationWorkspaceProvenance | null

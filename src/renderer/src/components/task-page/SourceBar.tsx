@@ -24,12 +24,16 @@ export function TaskPageSourceBar({
     openTaskPage,
     updateSettings,
     selectJiraSite,
+    selectPlaneSite,
     linearConnected,
     jiraConnected,
+    planeConnected,
     linearWorkspaces,
     selectedLinearWorkspaceId,
     jiraSites,
     selectedJiraSiteId,
+    planeSites,
+    selectedPlaneSiteId,
     visibleSourceOptions,
     taskSource,
     taskSourceContextSummary,
@@ -194,6 +198,30 @@ export function TaskPageSourceBar({
               </SelectContent>
             </Select>
           ) : null}
+        </div>
+      ) : null}
+      {taskSource === 'plane' && planeConnected && planeSites.length > 1 ? (
+        <div className="flex min-w-0 items-center gap-1.5" title={taskSourceContextSummary.title}>
+          <Select
+            value={selectedPlaneSiteId ?? undefined}
+            onValueChange={(value) => {
+              void selectPlaneSite(value).catch(() => {
+                toast.error(t('plane.taskPage.switchSiteFailed', 'Failed to switch Plane site.'))
+              })
+            }}
+          >
+            <SelectTrigger size="xs" className="max-w-55 min-w-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t('plane.taskPage.allSites', 'All Plane sites')}</SelectItem>
+              {planeSites.map((site) => (
+                <SelectItem key={site.id} value={site.id}>
+                  {site.displayName}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       ) : null}
     </>

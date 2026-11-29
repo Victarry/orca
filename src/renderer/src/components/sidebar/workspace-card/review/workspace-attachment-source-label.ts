@@ -3,6 +3,7 @@ import { parseGitHubIssueOrPRLink } from '../../../../../../shared/github/reposi
 import { parseGitLabIssueOrMRLink } from '../../../../../../shared/new-workspace/gitlab-links'
 import { parseLinearIssueInput } from '../../../../../../shared/linear/links'
 import { parseJiraIssueUrl } from '../../../../../../shared/jira/jira-issue-url'
+import { parsePlaneIssueUrl } from '../../../../../../shared/plane/plane-issue-url'
 import { getWorkspaceAttachmentUrlScope } from '../../../../../../shared/workspace-attachments/workspace-attachment-normalization'
 
 function humanText(value: string | null | undefined): string | null {
@@ -59,6 +60,17 @@ export function getWorkspaceAttachmentSourceLabel(item: WorkspaceAttachment): st
             ? `${parsed.origin}${parsed.sitePath}`
             : null
       ),
+      source?.accountLabel
+    )
+  }
+  if (item.provider === 'plane') {
+    const parsed = item.url ? parsePlaneIssueUrl(item.url) : null
+    return joinSourceParts(
+      identity?.provider === 'plane' && identity.baseUrl && identity.workspaceSlug
+        ? urlLabel(`${identity.baseUrl}/${identity.workspaceSlug}`)
+        : parsed
+          ? urlLabel(`${parsed.origin}${parsed.basePath}/${parsed.workspaceSlug}`)
+          : null,
       source?.accountLabel
     )
   }

@@ -131,7 +131,44 @@ const COPY: Record<TaskProviderErrorCode, () => string> = {
     translate(
       'taskProviders.errors.jira.invalidCloudId',
       'The site did not report a valid Atlassian cloud ID.'
-    )
+    ),
+  'plane.notConnected': () =>
+    translate('taskProviders.errors.plane.notConnected', 'Not connected to Plane.'),
+  'plane.credentialsRequired': () =>
+    translate(
+      'taskProviders.errors.plane.credentialsRequired',
+      'Base URL, workspace slug, and API key are required.'
+    ),
+  'plane.invalidBaseUrl': () =>
+    translate(
+      'taskProviders.errors.plane.invalidBaseUrl',
+      'Enter a valid HTTP or HTTPS Plane base URL.'
+    ),
+  'plane.invalidWorkspaceSlug': () =>
+    translate(
+      'taskProviders.errors.plane.invalidWorkspaceSlug',
+      'Enter a valid Plane workspace slug.'
+    ),
+  'plane.apiKeyRequired': () =>
+    translate('taskProviders.errors.plane.apiKeyRequired', 'Plane API key is required.'),
+  'plane.connectionFailed': () =>
+    translate('taskProviders.errors.plane.connectionFailed', 'Connection to Plane failed.'),
+  'plane.projectRequired': () =>
+    translate('taskProviders.errors.plane.projectRequired', 'Plane project is required.'),
+  'plane.titleRequired': () =>
+    translate('taskProviders.errors.plane.titleRequired', 'Title is required.'),
+  'plane.issueKeyRequired': () =>
+    translate('taskProviders.errors.plane.issueKeyRequired', 'Issue key or URL is required.'),
+  'plane.updatesRequired': () =>
+    translate('taskProviders.errors.plane.updatesRequired', 'Updates object is required.'),
+  'plane.commentBodyRequired': () =>
+    translate('taskProviders.errors.plane.commentBodyRequired', 'Comment body is required.'),
+  'plane.createFailed': () =>
+    translate('taskProviders.errors.plane.createFailed', 'Failed to create Plane issue.'),
+  'plane.updateFailed': () =>
+    translate('taskProviders.errors.plane.updateFailed', 'Failed to update Plane issue.'),
+  'plane.commentFailed': () =>
+    translate('taskProviders.errors.plane.commentFailed', 'Failed to add Plane comment.')
 }
 
 const LEGACY_CODES: Record<string, TaskProviderErrorCode> = {

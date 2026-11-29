@@ -80,6 +80,7 @@ export function renderWorktreeCardIndicators(
           issue={card.metaIssue}
           linearIssue={card.metaLinearIssue}
           jiraIssue={card.metaJiraIssue}
+          planeIssue={card.metaPlaneIssue}
           review={newCardStyle || compactLine ? null : card.metaReview}
           comment={card.metaComment}
           automationProvenance={card.metaAutomationProvenance}
@@ -235,6 +236,7 @@ export function WorktreeCardReferenceDetailsHover({
       issue={linkedItems === 'tasks' ? card.hoverIssue : null}
       linearIssue={linkedItems === 'tasks' ? card.hoverLinearIssue : linearIssue}
       jiraIssue={linkedItems === 'tasks' ? card.hoverJiraIssue : null}
+      planeIssue={linkedItems === 'tasks' ? card.hoverPlaneIssue : null}
       review={linkedItems === 'reviews' ? card.hoverReview : review}
       comment={null}
       hoverControl={{
@@ -278,6 +280,7 @@ export function WorktreeCardMetaDetailsHover({
       issue={metaIssue}
       linearIssue={card.metaLinearIssue}
       jiraIssue={card.metaJiraIssue}
+      planeIssue={card.metaPlaneIssue}
       review={metaReview}
       comment={card.metaComment}
       automationProvenance={card.metaAutomationProvenance}
@@ -335,6 +338,7 @@ export function WorktreeCardIdentityHover({
       issue={hoverIssue}
       linearIssue={card.hoverLinearIssue}
       jiraIssue={card.hoverJiraIssue}
+      planeIssue={card.hoverPlaneIssue}
       review={hoverReview}
       comment={card.hoverComment}
       automationProvenance={card.metaAutomationProvenance}

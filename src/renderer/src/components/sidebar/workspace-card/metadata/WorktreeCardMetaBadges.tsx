@@ -3,6 +3,7 @@ import { CalendarClock, CircleDot, Link2, SquareTerminal, StickyNote } from 'luc
 import { cn } from '@/lib/class-names'
 import { LinearIcon } from '@/components/icons/LinearIcon'
 import { JiraIcon } from '@/components/icons/JiraIcon'
+import { PlaneIcon } from '@/components/icons/PlaneIcon'
 import { MetaIconBadge } from './WorktreeCardMetadataControls'
 import { ReviewIcon } from '@/components/github/review-status-icon'
 import { getReviewLabel } from '../review/worktree-review-presentation'
@@ -23,6 +24,7 @@ export function hasWorktreeCardDetails({
   issue,
   linearIssue,
   jiraIssue,
+  planeIssue,
   review,
   comment,
   automationProvenance,
@@ -34,6 +36,7 @@ export function hasWorktreeCardDetails({
     issue ||
     linearIssue ||
     jiraIssue ||
+    planeIssue ||
     review ||
     hasComment(comment) ||
     automationProvenance ||
@@ -53,6 +56,7 @@ export const WorktreeCardMetaBadges = React.forwardRef<
     issue,
     linearIssue,
     jiraIssue,
+    planeIssue,
     review,
     comment,
     automationProvenance,
@@ -72,6 +76,7 @@ export const WorktreeCardMetaBadges = React.forwardRef<
       issue,
       linearIssue,
       jiraIssue,
+      planeIssue,
       review,
       comment,
       automationProvenance,
@@ -85,9 +90,14 @@ export const WorktreeCardMetaBadges = React.forwardRef<
   const reviewItems = referenceItems?.filter((item) => item.type !== 'issue') ?? []
   const linearItems = referenceItems?.filter((item) => item.provider === 'linear') ?? []
   const jiraItems = referenceItems?.filter((item) => item.provider === 'jira') ?? []
+  const planeItems = referenceItems?.filter((item) => item.provider === 'plane') ?? []
   const issueItems =
     referenceItems?.filter(
-      (item) => item.type === 'issue' && item.provider !== 'linear' && item.provider !== 'jira'
+      (item) =>
+        item.type === 'issue' &&
+        item.provider !== 'linear' &&
+        item.provider !== 'jira' &&
+        item.provider !== 'plane'
     ) ?? []
 
   // Why: the lone Linear icon opens its details hover, so keyboard focus must reach it too.
@@ -136,6 +146,7 @@ export const WorktreeCardMetaBadges = React.forwardRef<
       !issue &&
       !linearIssue &&
       !jiraIssue &&
+      !planeIssue &&
       !review ? (
         <MetaIconBadge
           label={t('workspace.links.showLinked', 'Show {{count}} linked reviews and tasks', {
@@ -219,6 +230,19 @@ export const WorktreeCardMetaBadges = React.forwardRef<
             )}
           >
             <JiraIcon className="text-muted-foreground" />
+          </MetaIconBadge>
+        )
+      )}
+      {planeItems.length ? (
+        <WorktreeReferenceStack items={planeItems} details={referenceDetails} />
+      ) : (
+        planeIssue && (
+          <MetaIconBadge
+            label={t('plane.sidebar.linkedPlane', 'Linked Plane {{value0}}', {
+              value0: planeIssue.identifier
+            })}
+          >
+            <PlaneIcon className="text-muted-foreground" />
           </MetaIconBadge>
         )
       )}

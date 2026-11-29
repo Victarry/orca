@@ -30,6 +30,7 @@ export function WorktreeCardDetailsHover({
   issue,
   linearIssue,
   jiraIssue,
+  planeIssue,
   review,
   comment,
   automationProvenance,
@@ -103,7 +104,7 @@ export function WorktreeCardDetailsHover({
         )
       : attachments.length > 1 ||
         (attachments.length === 1 &&
-          ((!issue && !linearIssue && !jiraIssue && !review) ||
+          ((!issue && !linearIssue && !jiraIssue && !planeIssue && !review) ||
             // A stored review that is not the live one stays listed beside it.
             (attachments[0].type !== 'issue' &&
               getUnstoredLiveReviewRow(attachments, review, referenceDetails) !== null))))
@@ -119,6 +120,7 @@ export function WorktreeCardDetailsHover({
       issue,
       linearIssue,
       jiraIssue,
+      planeIssue,
       review,
       comment,
       automationProvenance,
@@ -160,6 +162,7 @@ export function WorktreeCardDetailsHover({
             issue={issue}
             linearIssue={linearIssue}
             jiraIssue={jiraIssue}
+            planeIssue={planeIssue}
             review={review}
             comment={comment}
             automationProvenance={automationProvenance}

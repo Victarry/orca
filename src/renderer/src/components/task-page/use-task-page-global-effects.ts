@@ -36,9 +36,12 @@ export function useTaskPageGlobalEffects(model: TaskPageJiraSummaryGenerationMod
     expectedPreflightContextKey,
     jiraStatusContextKey,
     checkJiraConnection,
+    planeStatusContextKey,
+    checkPlaneConnection,
     providerRuntimeContextKey,
     linearStatusReady,
     jiraStatusReady,
+    planeStatusReady,
     githubListPending,
     tasksRefreshing,
     tasksFiltering,
@@ -129,13 +132,19 @@ export function useTaskPageGlobalEffects(model: TaskPageJiraSummaryGenerationMod
     if (!jiraStatusReady) {
       void checkJiraConnection()
     }
+    if (!planeStatusReady) {
+      void checkPlaneConnection()
+    }
   }, [
     checkJiraConnection,
     checkLinearConnection,
+    checkPlaneConnection,
     jiraStatusContextKey,
     jiraStatusReady,
     linearStatusContextKey,
     linearStatusReady,
+    planeStatusContextKey,
+    planeStatusReady,
     providerRuntimeContextKey
   ])
 

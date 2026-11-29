@@ -43,6 +43,7 @@ export function useWorktreeCardSecondaryDetails({
   linearIssue,
   linearIssueDisplay,
   jiraIssueDisplay,
+  planeIssueDisplay,
   prDisplay,
   linkedGitLabMR,
   linkedBitbucketPR,
@@ -63,12 +64,14 @@ export function useWorktreeCardSecondaryDetails({
   const hoverIssue = issueDisplay
   const hoverLinearIssue = linearIssueDisplay
   const hoverJiraIssue = jiraIssueDisplay
+  const hoverPlaneIssue = planeIssueDisplay
   const hoverReview = prDisplay
   const statusLaneReview = statusPrDisplay ?? hoverReview
   const hoverComment = worktree.comment
   const metaIssue = showIssue ? hoverIssue : null
   const metaLinearIssue = showLinearIssue ? hoverLinearIssue : null
   const metaJiraIssue = showJiraIssue ? hoverJiraIssue : null
+  const metaPlaneIssue = showIssue || showJiraIssue ? hoverPlaneIssue : null
   const metaReview = showPR ? hoverReview : null
   const metaAutomationProvenance = showAutomation ? worktree.automationProvenance : null
   const metaCliProvenance = showCli ? worktree.cliProvenance : null
@@ -236,6 +239,7 @@ export function useWorktreeCardSecondaryDetails({
       issue: metaIssue,
       linearIssue: metaLinearIssue,
       jiraIssue: metaJiraIssue,
+      planeIssue: metaPlaneIssue,
       review: newCardStyle ? null : metaReview,
       comment: metaComment,
       automationProvenance: metaAutomationProvenance,
@@ -252,12 +256,14 @@ export function useWorktreeCardSecondaryDetails({
     hoverIssue,
     hoverLinearIssue,
     hoverJiraIssue,
+    hoverPlaneIssue,
     hoverReview,
     statusLaneReview,
     hoverComment,
     metaIssue,
     metaLinearIssue,
     metaJiraIssue,
+    metaPlaneIssue,
     metaReview,
     metaAutomationProvenance,
     metaCliProvenance,

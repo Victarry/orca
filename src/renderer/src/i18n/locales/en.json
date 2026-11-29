@@ -4426,6 +4426,15 @@
       },
       "workspacePorts": {
         "targetUnavailable": "Workspace ports are unavailable for this execution host."
+      },
+      "plane": {
+        "issue": {
+          "workspace": {
+            "open": {
+              "failed": "Unable to open the workspace attached to this Plane issue."
+            }
+          }
+        }
       }
     },
     "hooks": {
@@ -29627,6 +29636,22 @@
         "incompleteProjectPage": "Jira returned an incomplete project page.",
         "projectListLimit": "Jira project list exceeded the page limit. Select a project with JQL instead.",
         "invalidCloudId": "The site did not report a valid Atlassian cloud ID."
+      },
+      "plane": {
+        "notConnected": "Not connected to Plane.",
+        "credentialsRequired": "Base URL, workspace slug, and API key are required.",
+        "invalidBaseUrl": "Enter a valid HTTP or HTTPS Plane base URL.",
+        "invalidWorkspaceSlug": "Enter a valid Plane workspace slug.",
+        "apiKeyRequired": "Plane API key is required.",
+        "connectionFailed": "Connection to Plane failed.",
+        "projectRequired": "Plane project is required.",
+        "titleRequired": "Title is required.",
+        "issueKeyRequired": "Issue key or URL is required.",
+        "updatesRequired": "Updates object is required.",
+        "commentBodyRequired": "Comment body is required.",
+        "createFailed": "Failed to create Plane issue.",
+        "updateFailed": "Failed to update Plane issue.",
+        "commentFailed": "Failed to add Plane comment."
       }
     }
   },
@@ -34753,6 +34778,103 @@
   "web": {
     "runtime": {
       "pairServerFirst": "Pair this web client with an Orca server first."
+    }
+  },
+  "plane": {
+    "connectDialog": {
+      "fieldsRequired": "Base URL, workspace slug, and API key are required.",
+      "title": "Connect Plane",
+      "description": "Connect a self-hosted Plane instance directly over HTTP or HTTPS using a Personal API token.",
+      "baseUrlLabel": "Plane Base URL",
+      "workspaceSlugLabel": "Workspace slug",
+      "apiKeyLabel": "API key",
+      "displayNameLabel": "Display name (optional)",
+      "displayNamePlaceholder": "Self-hosted Plane",
+      "connecting": "Testing & connecting...",
+      "submit": "Test & Connect"
+    },
+    "integrationCard": {
+      "remoteCredentialCopy": "Connect a self-hosted Plane instance with a Personal API key. Credentials are stored encrypted on the selected remote runtime.",
+      "localCredentialCopy": "Connect a self-hosted Plane instance over HTTP or HTTPS with a Personal API key. Credentials stay local and encrypted on this computer.",
+      "checking": "Checking Plane access before showing actions.",
+      "description": "Browse, update, and start workspaces from self-hosted Plane issues.",
+      "addSite": "Add Plane site",
+      "connect": "Connect Plane",
+      "apiKeyName": "Your Plane API key",
+      "tokenStorageNote": "Each connected Plane site stores its API key encrypted locally by the active runtime."
+    },
+    "settings": {
+      "search": {
+        "title": "Plane integration",
+        "description": "Connect self-hosted Plane workspaces with a Personal API key.",
+        "keywordPlane": "plane"
+      },
+      "connectTitle": "Connect Plane",
+      "connectDescription": "Add a self-hosted Plane workspace with its URL, workspace slug, and Personal API key.",
+      "manageSites": "Manage sites",
+      "addAccess": "Connect Plane",
+      "tasksPaneDescription": "Connect self-hosted Plane workspaces and show them in Tasks."
+    },
+    "providerLabel": "Plane",
+    "sidebar": {
+      "openPlaneTasks": "Open Plane tasks",
+      "linkedPlane": "Linked Plane {{value0}}"
+    },
+    "taskPage": {
+      "switchSiteFailed": "Failed to switch Plane site.",
+      "allSites": "All Plane sites",
+      "connectTitle": "Connect your self-hosted Plane instance",
+      "connectDescription": "Browse issues, update states, comment, and launch linked workspaces directly from Plane.",
+      "connectButton": "Connect Plane",
+      "hideButton": "Hide Plane",
+      "heading": "Plane issues",
+      "allProjects": "All projects",
+      "searchPlaceholder": "Search Plane issues...",
+      "shownCount": "{{count}} shown",
+      "refresh": "Refresh",
+      "newIssue": "New issue",
+      "emptyTitle": "No Plane issues found",
+      "emptySearch": "Try a different search query or project.",
+      "emptyDefault": "Create an issue or select another project.",
+      "openWorkspace": "Workspace",
+      "startWorkspace": "Start"
+    },
+    "createDialog": {
+      "created": "Created Plane issue {{key}}.",
+      "title": "Create Plane issue",
+      "description": "Create a new work item in your Plane project.",
+      "projectLabel": "Project",
+      "selectProject": "Select project",
+      "priorityLabel": "Priority",
+      "titleLabel": "Title",
+      "titlePlaceholder": "Issue title",
+      "descriptionLabel": "Description (optional)",
+      "descriptionPlaceholder": "Add details...",
+      "creating": "Creating...",
+      "submit": "Create issue"
+    },
+    "detail": {
+      "stateUpdated": "Plane issue state updated.",
+      "commentAdded": "Comment added to Plane issue.",
+      "openInPlane": "Open",
+      "openWorkspace": "Open workspace",
+      "startWorkspace": "Start workspace",
+      "sheetDescription": "Plane issue details and comments",
+      "loading": "Refreshing issue...",
+      "description": "Description",
+      "noDescription": "No description.",
+      "comments": "Comments",
+      "noComments": "No comments yet.",
+      "unknownAuthor": "User",
+      "commentPlaceholder": "Write a comment...",
+      "addComment": "Add comment"
+    },
+    "group": {
+      "started": "In Progress",
+      "unstarted": "Todo",
+      "backlog": "Backlog",
+      "completed": "Completed",
+      "cancelled": "Cancelled"
     }
   }
 }
