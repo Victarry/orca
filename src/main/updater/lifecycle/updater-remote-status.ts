@@ -12,6 +12,7 @@ import {
 import { hasServeUpdateSupervisor } from '../serve-update-handoff'
 import { getLinuxPackageType } from '../linux-package/linux-update-package-type'
 import { UpdaterNudge } from '../nudges/updater-nudge'
+import { isCurrentBuildAutoUpdateDisabled } from '../local-build-auto-update-policy'
 import type { UpdateInstallMode, UpdateInstallTrigger } from './updater-state'
 
 export abstract class UpdaterRemoteStatus extends UpdaterNudge {
@@ -27,7 +28,7 @@ export abstract class UpdaterRemoteStatus extends UpdaterNudge {
         reason: 'unpackaged-build'
       }
     }
-    if (!this.autoUpdaterInitialized) {
+    if (!this.autoUpdaterInitialized || isCurrentBuildAutoUpdateDisabled()) {
       return {
         installMode: this.updateInstallMode,
         automatic: false,

@@ -16,6 +16,7 @@ import {
 } from './updater-state'
 import { UpdaterRequiredRestart } from './updater-required-restart'
 import { prepareThisProcessShipItStaging } from '../mac-install/shipit-leftover-recovery'
+import { isCurrentBuildAutoUpdateDisabled } from '../local-build-auto-update-policy'
 import type { UpdateInstallTrigger } from './updater-state'
 
 export abstract class UpdaterDownloadInstall extends UpdaterRequiredRestart {
@@ -26,6 +27,7 @@ export abstract class UpdaterDownloadInstall extends UpdaterRequiredRestart {
     isCurrentTeamRestart?: () => boolean
   ): void {
     if (
+      isCurrentBuildAutoUpdateDisabled() ||
       this.localBuildSelectionInProgress ||
       this.pinnedBuildSelectionInProgress ||
       this.pendingQuitAndInstallTimer ||
@@ -172,6 +174,7 @@ export abstract class UpdaterDownloadInstall extends UpdaterRequiredRestart {
   private canDownloadAutomatically(version: string): boolean {
     return (
       app.isPackaged &&
+      !isCurrentBuildAutoUpdateDisabled() &&
       this.isAutomaticDownloadAndInstallEnabled() &&
       this.implicitInstallOnQuit &&
       this.automaticDownloadOfferVersion === version &&
@@ -182,6 +185,7 @@ export abstract class UpdaterDownloadInstall extends UpdaterRequiredRestart {
 
   protected downloadUpdate(automatic = false): void {
     if (
+      isCurrentBuildAutoUpdateDisabled() ||
       this.localBuildSelectionInProgress ||
       this.pinnedBuildSelectionInProgress ||
       this.pendingQuitAndInstallTimer ||

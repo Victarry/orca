@@ -4,6 +4,7 @@ import type { UpdateInstallTrigger } from './updater-state'
 import type { TeamUpdateRestartScope } from './team-update-restart-record'
 import { TeamUpdateRestartController } from './team-update-restart'
 import { UpdaterRemoteStatus } from './updater-remote-status'
+import { isCurrentBuildAutoUpdateDisabled } from '../local-build-auto-update-policy'
 
 const DEFAULT_RESTART_DEADLINE_HOURS = 24
 
@@ -63,6 +64,12 @@ export abstract class UpdaterRequiredRestart extends UpdaterRemoteStatus {
   }
 
   applyTeamPolicyBeforeQuit(): void {
+    if (isCurrentBuildAutoUpdateDisabled()) {
+      if (this.autoUpdater) {
+        this.autoUpdater.autoInstallOnAppQuit = false
+      }
+      return
+    }
     if (this.autoUpdater && this.implicitInstallOnQuit) {
       const version = this.getPendingInstallVersion()
       this.autoUpdater.autoInstallOnAppQuit =
