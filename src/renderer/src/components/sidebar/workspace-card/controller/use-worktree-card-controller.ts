@@ -43,6 +43,7 @@ export function useWorktreeCardController(props: ResolvedWorktreeCardProps) {
     issue: showIssue,
     linearIssue: showLinearIssue,
     jiraIssue: showJiraIssue,
+    planeIssue: showPlaneIssue,
     pr: showPR,
     automation: showAutomation,
     cli: showCli,
@@ -161,6 +162,7 @@ export function useWorktreeCardController(props: ResolvedWorktreeCardProps) {
     showIssue,
     showLinearIssue,
     showJiraIssue,
+    showPlaneIssue,
     showPR,
     showAutomation,
     // A line under its bot: the bot's avatar and its worker's CLI mark only repeat the section.
@@ -204,6 +206,7 @@ export function useWorktreeCardController(props: ResolvedWorktreeCardProps) {
     showIssue,
     showLinearIssue,
     showJiraIssue,
+    showPlaneIssue,
     showPR,
     showAutomation,
     showCli,

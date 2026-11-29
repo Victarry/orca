@@ -41,6 +41,7 @@ export type WorktreeCardProperty =
   | 'issue'
   | 'linear-issue'
   | 'jira-issue'
+  | 'plane-issue'
   | 'pr'
   | 'automation'
   // Badge marking workspaces created through `orca worktree create`.

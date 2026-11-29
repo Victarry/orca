@@ -85,6 +85,7 @@ export function normalizeLoadedUiState(
   const inlineAgentsMigrated = parsed.ui?._inlineAgentsDefaultedForAllUsers === true
   const expandedCardPropsMigrated = parsed.ui?._expandedWorktreeCardPropertiesDefaulted === true
   const jiraIssueCardPropDefaulted = parsed.ui?._jiraIssueWorktreeCardPropertyDefaulted === true
+  const planeIssueCardPropDefaulted = parsed.ui?._planeIssueWorktreeCardPropertyDefaulted === true
   const hostCardPropDefaulted = parsed.ui?._hostWorktreeCardPropertyDefaulted === true
   const hadExperimentOn = readDeprecatedExperimentFlag(parsed)
   const deliberateUncheck =
@@ -130,11 +131,16 @@ export function normalizeLoadedUiState(
       jiraIssueCardPropDefaulted || expandedCandidate.includes('jira-issue')
         ? expandedCandidate
         : [...expandedCandidate, 'jira-issue' as const]
+    // Plane arrived after Jira, so it needs its own one-shot backfill guard.
+    const planeCandidate =
+      planeIssueCardPropDefaulted || jiraCandidate.includes('plane-issue')
+        ? jiraCandidate
+        : [...jiraCandidate, 'plane-issue' as const]
     // Preserve the formerly unconditional host pill once when making it configurable.
     const hostCandidate =
-      hostCardPropDefaulted || jiraCandidate.includes('host')
-        ? jiraCandidate
-        : [...jiraCandidate, 'host' as const]
+      hostCardPropDefaulted || planeCandidate.includes('host')
+        ? planeCandidate
+        : [...planeCandidate, 'host' as const]
     const normalized = normalizeWorktreeCardProperties(hostCandidate)
     const changed =
       normalized.length !== rawCardProps.length ||
@@ -146,6 +152,7 @@ export function normalizeLoadedUiState(
     !inlineAgentsMigrated ||
     !expandedCardPropsMigrated ||
     !jiraIssueCardPropDefaulted ||
+    !planeIssueCardPropDefaulted ||
     !hostCardPropDefaulted
   ) {
     markNeedsSave()

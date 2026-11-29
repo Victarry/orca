@@ -128,6 +128,8 @@ export const PROPERTY_OPTIONS = localizeChoices<ChoiceId<typeof WORKSPACE_CARD_P
       translate('auto.components.sidebar.SidebarWorkspaceOptionsMenu.ca4d3c522e', 'Linear issue'),
     'jira-issue': () =>
       translate('auto.components.sidebar.SidebarWorkspaceOptionsMenu.jiraIssue', 'Jira issue'),
+    'plane-issue': () =>
+      translate('auto.components.sidebar.SidebarWorkspaceOptionsMenu.planeIssue', 'Plane issue'),
     pr: () =>
       translate('auto.components.sidebar.SidebarWorkspaceOptionsMenu.b8dcc6f321', 'PR/MR link'),
     automation: () =>
@@ -152,6 +154,8 @@ const CARD_DISPLAY_LABELS: Record<
     translate('auto.components.sidebar.SidebarWorkspaceOptionsMenu.44713a5d04', 'Linear issues'),
   'jira-issue': () =>
     translate('auto.components.sidebar.SidebarWorkspaceOptionsMenu.jiraIssues', 'Jira issues'),
+  'plane-issue': () =>
+    translate('auto.components.sidebar.SidebarWorkspaceOptionsMenu.planeIssues', 'Plane issues'),
   pr: () =>
     translate('auto.components.sidebar.SidebarWorkspaceOptionsMenu.b8dcc6f321', 'PR/MR link'),
   comment: () =>

@@ -33,6 +33,7 @@ export function useWorktreeCardSecondaryDetails({
   showIssue,
   showLinearIssue,
   showJiraIssue,
+  showPlaneIssue,
   showPR,
   showAutomation,
   showCli,
@@ -71,7 +72,7 @@ export function useWorktreeCardSecondaryDetails({
   const metaIssue = showIssue ? hoverIssue : null
   const metaLinearIssue = showLinearIssue ? hoverLinearIssue : null
   const metaJiraIssue = showJiraIssue ? hoverJiraIssue : null
-  const metaPlaneIssue = showIssue || showJiraIssue ? hoverPlaneIssue : null
+  const metaPlaneIssue = showPlaneIssue ? hoverPlaneIssue : null
   const metaReview = showPR ? hoverReview : null
   const metaAutomationProvenance = showAutomation ? worktree.automationProvenance : null
   const metaCliProvenance = showCli ? worktree.cliProvenance : null

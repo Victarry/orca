@@ -1,3 +1,4 @@
+import type { WorktreeCardProperty } from '../../../../../../shared/ui-chrome/ui-chrome-types'
 import type { Worktree } from '../../../../../../shared/worktree/types'
 import { getWorkspaceAttachments } from '../../../../../../shared/workspace-attachments/workspace-attachments'
 import type { WorktreeCardPlaneIssueDisplay } from '../metadata/worktree-card-meta-types'
@@ -35,4 +36,11 @@ export function getWorktreeCardPlaneIssueDisplay(
     title: withoutRepeatedPlaneIdentifier(attachment.title ?? identifier, identifier),
     url: attachment.url ?? ''
   }
+}
+
+export function getConfiguredWorktreeCardPlaneIssueDisplay(
+  worktree: Pick<Worktree, 'linkedWorkItem' | 'linkedItems'>,
+  properties: readonly WorktreeCardProperty[]
+): WorktreeCardPlaneIssueDisplay | null {
+  return properties.includes('plane-issue') ? getWorktreeCardPlaneIssueDisplay(worktree) : null
 }

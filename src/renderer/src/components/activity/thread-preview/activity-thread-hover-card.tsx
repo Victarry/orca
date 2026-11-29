@@ -159,6 +159,7 @@ function ActivityThreadHoverCardContent({
     showIssue: true,
     showLinearIssue: true,
     showJiraIssue: true,
+    showPlaneIssue: true,
     showPR: true,
     showAutomation: true,
     showCli: true,

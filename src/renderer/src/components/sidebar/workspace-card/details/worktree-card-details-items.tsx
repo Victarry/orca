@@ -61,7 +61,9 @@ export function renderWorktreeCardIndicators(
           ? card.showLinearIssue
           : item.provider === 'jira'
             ? card.showJiraIssue
-            : showIssue
+            : item.provider === 'plane'
+              ? card.showPlaneIssue
+              : showIssue
     if (showItem) {
       if (referenceItems === null) {
         referenceItems = []

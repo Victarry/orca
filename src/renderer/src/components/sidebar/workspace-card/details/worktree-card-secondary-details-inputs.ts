@@ -35,6 +35,7 @@ export type WorktreeCardSecondaryDetailsInputs = Pick<
     showIssue: boolean
     showLinearIssue: boolean
     showJiraIssue: boolean
+    showPlaneIssue: boolean
     showPR: boolean
     showAutomation: boolean
     showCli: boolean

@@ -12,6 +12,7 @@ export type WorkspaceCardShowOptions = {
   issue: boolean
   linearIssue: boolean
   jiraIssue: boolean
+  planeIssue: boolean
   pr: boolean
   automation: boolean
   cli: boolean
@@ -82,6 +83,7 @@ export type WorkspaceCardFacts = {
     issue: boolean
     linearIssue: boolean
     jiraIssue: boolean
+    planeIssue: boolean
   }
   /** `bot`: a bot made or owns this workspace. */
   provenance: { automation: boolean; cli: boolean; bot: boolean }
