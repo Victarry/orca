@@ -34,13 +34,16 @@ import {
   shouldShowWorktreeContextMenuDeleteShortcut,
   useWorktreeContextMenuDeleteShortcut
 } from './use-worktree-context-menu-delete-shortcut'
+import { SessionSectionMoveDropdownItems } from '../../sections/SessionSectionMoveMenuItems'
 
 export function WorktreeContextMenuPopup({
   model,
-  openedFromAgentRow
+  openedFromAgentRow,
+  agentRowPaneKey
 }: {
   model: WorktreeContextMenuModel
   openedFromAgentRow: boolean
+  agentRowPaneKey: string | null
 }): React.JSX.Element {
   const {
     batchDeleteWorktrees,
@@ -166,6 +169,9 @@ export function WorktreeContextMenuPopup({
           {!isMultiContext && (
             <WorktreeNotificationMuteMenuItem worktreeId={worktree.id} disabled={isDeleting} />
           )}
+          {!isMultiContext && openedFromAgentRow && agentRowPaneKey ? (
+            <SessionSectionMoveDropdownItems sessionIds={[agentRowPaneKey]} />
+          ) : null}
           {!openedFromAgentRow && (
             <>
               <WorktreeContextMenuDeleteItems model={model} />

@@ -16,6 +16,7 @@ import { CopyTabIdMenuItem } from '../pane-actions/CopyTabIdMenuItem'
 import { useAllowAutoClose } from './use-allow-auto-close'
 import { CloseSplitPaneMenuItem } from '../pane-actions/CloseSplitPaneMenuItem'
 import { TabColorPickerRow } from './TabColorPickerRow'
+import { TabSessionSectionMenuItems } from '@/components/sidebar/sections/TabSessionSectionMenuItems'
 
 type SortableTabContextMenuProps = {
   tab: Pick<TerminalTab, 'id' | 'worktreeId' | 'color'>
@@ -160,6 +161,7 @@ export function SortableTabContextMenu({
           orcaSessionId: nativeChat?.sessionId ?? null
         }}
       />
+      <TabSessionSectionMenuItems tabId={tab.id} open={open} nativeChat={nativeChat} />
       <ContextMenuSeparator />
       <ContextMenuItem onSelect={() => canClose && onClose(tab.id)} disabled={!canClose}>
         <X className="size-3.5" />

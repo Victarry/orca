@@ -25,6 +25,8 @@ import { opensClaudeParentConversation } from '@/lib/agent-session/navigation/cl
 import { IdleChildAgentGroupRow } from './worktree-card-idle-child-agents'
 import type { AgentChildren } from '@/store/slices/agent-status/projection/agent-row-display-model'
 import type { DashboardAgentRow as AgentRow } from '@/components/dashboard/rows/dashboard-agent-row'
+import { useUnassignedSessionRootKeys } from '@/store/slices/sidebar-sections/sidebar-sections-selectors'
+import { WorktreeAgentSessionDragWrapper } from '../../sections/WorktreeAgentSessionDragWrapper'
 
 const stopBubble = (event: React.SyntheticEvent) => event.stopPropagation()
 type Props = {
@@ -46,7 +48,8 @@ export default React.memo(function WorktreeCardAgents({
     `roots\0${worktreeId}`,
     useCallback((p) => p.display.roots(worktreeId), [worktreeId])
   )
-  const roots = useHostRootKeys(worktreeId, executionHostId, allRoots)
+  const hostRoots = useHostRootKeys(worktreeId, executionHostId, allRoots)
+  const roots = useUnassignedSessionRootKeys(hostRoots)
   return roots.length ? (
     <WorktreeCardAgentsGate
       worktreeId={worktreeId}
@@ -314,25 +317,30 @@ const AgentBranch = React.memo(function AgentBranch({
   )
   return (
     <div className={compact ? cn('min-w-0', root && 'ms-2') : undefined}>
-      {compact ? (
-        <CompactAgentRow
-          {...common}
-          parentConversationDescription={
-            opensClaudeParentConversation(row)
-              ? t('auto.lib.claudeAgentRowView.openParentConversation', 'Open parent conversation')
-              : undefined
-          }
-          cacheTimerActive={timerActive}
-        />
-      ) : (
-        <DashboardAgentRow
-          {...common}
-          onDismiss={context.onDismiss}
-          stateDotSize="sm"
-          hideExpand
-          hideLineageConnectors
-        />
-      )}
+      <WorktreeAgentSessionDragWrapper row={row}>
+        {compact ? (
+          <CompactAgentRow
+            {...common}
+            parentConversationDescription={
+              opensClaudeParentConversation(row)
+                ? t(
+                    'auto.lib.claudeAgentRowView.openParentConversation',
+                    'Open parent conversation'
+                  )
+                : undefined
+            }
+            cacheTimerActive={timerActive}
+          />
+        ) : (
+          <DashboardAgentRow
+            {...common}
+            onDismiss={context.onDismiss}
+            stateDotSize="sm"
+            hideExpand
+            hideLineageConnectors
+          />
+        )}
+      </WorktreeAgentSessionDragWrapper>
       {hasChildren ? (
         compact ? (
           <CompactAgentExpansion expanded={expanded}>

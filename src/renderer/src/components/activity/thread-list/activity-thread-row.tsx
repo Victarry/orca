@@ -20,6 +20,10 @@ import { ProjectChip } from '@/components/repo/project-chip'
 import type { ActivityGroupBy } from '../../../../../shared/agent-status/presentation/agents-view-thread-filters'
 import type { AgentPaneThread } from '../threads/activity-thread-types'
 import type { ActivityThreadClickEvent } from './use-activity-thread-selection'
+import {
+  clearSidebarSectionDrag,
+  startSessionDrag
+} from '../../sidebar/sections/session-section-drag-state'
 
 function ActivityThreadRowAction({
   label,
@@ -109,11 +113,17 @@ export const ActivityThreadRow = React.memo(function ActivityThreadRow({
       suppressed={previewSuppressed}
     >
       <div
+        draggable
         data-current={selected ? 'true' : undefined}
         data-worktree-card-surface="true"
         data-worktree-card-active={selected ? 'primary' : undefined}
         data-worktree-card-selected={multiSelected || undefined}
         onClick={(event) => onSelect(thread, event)}
+        onDragStart={(event) => {
+          event.stopPropagation()
+          startSessionDrag(event.dataTransfer, thread.paneKey, null)
+        }}
+        onDragEnd={clearSidebarSectionDrag}
         role="listitem"
         aria-label={taskTitle}
         aria-current={selected ? 'true' : undefined}

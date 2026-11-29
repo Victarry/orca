@@ -51,6 +51,7 @@ import { useRailPageListFocusRelease } from '@/components/app-rail/rail-page-lis
 import { setWorkspaceListRegionPresent } from '@/components/app-rail/workspace-list-region-presence'
 import { SidebarModalHost } from './SidebarModalHost'
 import { isWorkspaceBoardAvailable } from '../../../../shared/settings/workspace-board-availability'
+import * as SidebarSessionSections from './sections/sidebar-section-hooks'
 
 const SidebarBotsSection = lazyWithRetry(() =>
   import('@/components/bots/SidebarBotsSection').then((module) => ({
@@ -281,21 +282,23 @@ function Sidebar({
             </>
           )}
           <SidebarProjectsListSlot botsShown={botsShown} collapsed={projectsCollapsed}>
-            <WorktreeList
-              scrollOffsetRef={worktreeScrollOffsetRef}
-              scrollAnchorRef={worktreeScrollAnchorRef}
-              workspaceBoardOpen={workspaceBoardOpen}
-              onWorktreeCardClick={closeWorkspaceBoard}
-              // Omitted callbacks fall back to the no-op that turns the drag-to-board preview off.
-              {...(workspaceBoardAvailable
-                ? {
-                    onWorkspaceBoardDragPreviewStart: previewWorkspaceBoardFromDrag,
-                    onWorkspaceBoardDragPreviewCommit: solidifyWorkspaceBoardFromDrag,
-                    onWorkspaceBoardDragPreviewCancel: cancelWorkspaceBoardDragPreview
-                  }
-                : {})}
-              projectsCollapseTarget={projectsCollapseTarget}
-            />
+            <SidebarSessionSections.UnassignDropZone>
+              <WorktreeList
+                scrollOffsetRef={worktreeScrollOffsetRef}
+                scrollAnchorRef={worktreeScrollAnchorRef}
+                workspaceBoardOpen={workspaceBoardOpen}
+                onWorktreeCardClick={closeWorkspaceBoard}
+                // Omitted callbacks fall back to the no-op that turns the drag-to-board preview off.
+                {...(workspaceBoardAvailable
+                  ? {
+                      onWorkspaceBoardDragPreviewStart: previewWorkspaceBoardFromDrag,
+                      onWorkspaceBoardDragPreviewCommit: solidifyWorkspaceBoardFromDrag,
+                      onWorkspaceBoardDragPreviewCancel: cancelWorkspaceBoardDragPreview
+                    }
+                  : {})}
+                projectsCollapseTarget={projectsCollapseTarget}
+              />
+            </SidebarSessionSections.UnassignDropZone>
           </SidebarProjectsListSlot>
           {projectsCollapsed ? null : <WslMovedProjectsSection />}
           {projectsCollapsed ? null : <HiddenProjectsSection />}
@@ -335,7 +338,12 @@ function Sidebar({
               >
                 <SidebarContentViewport>
                   {/* The inbox lists only what needs you; workspace search stays with Workspaces. */}
-                  {activityInbox && sidebarBody === 'agents' ? null : <SidebarNav />}
+                  {activityInbox && sidebarBody === 'agents' ? null : (
+                    <>
+                      <SidebarNav />
+                      <SidebarSessionSections.Panel onOpenSession={closeWorkspaceBoard} />
+                    </>
+                  )}
                   {projectsFirst ? [projectsSection, botsSection] : [botsSection, projectsSection]}
                 </SidebarContentViewport>
                 <SidebarSectionDragOverlay sidebarStyle={leftSidebarStyle} />
@@ -389,6 +397,7 @@ function Sidebar({
       </div>
 
       <SidebarModalHost activeModal={activeModal} />
+      <SidebarSessionSections.Dialogs />
       {sidebarOpen ? (
         <WorkspaceKanbanDrawer
           leftSidebarStyle={leftSidebarStyle}

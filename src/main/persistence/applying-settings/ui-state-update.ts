@@ -15,6 +15,7 @@ import { normalizeStatusBarUsageMode } from '../../../shared/status-bar/status-b
 import { normalizeStatusBarUsageFormat } from '../../../shared/status-bar/status-bar-usage-format'
 import { clampMarkdownTocPanelWidth } from '../../../shared/editor/markdown/markdown-toc-panel-width'
 import { normalizeSidebarBotsHeight } from '../../../shared/sidebar-bots-height'
+import { normalizeSidebarSessionSections } from '../../../shared/sidebar-sections/session-section-normalization'
 import { clampCombinedDiffFileTreeWidth } from '../../../shared/source-control/diff/combined-diff-file-tree-width'
 import {
   normalizeExecutionHostScope,
@@ -168,6 +169,10 @@ export function updatePersistedUI(
       ) ?? undefined,
     sidebarProjectsFirst:
       (sanitizedUpdates.sidebarProjectsFirst ?? operations.state.ui?.sidebarProjectsFirst) === true,
+    sidebarSessionSections:
+      sanitizedUpdates.sidebarSessionSections !== undefined
+        ? normalizeSidebarSessionSections(sanitizedUpdates.sidebarSessionSections)
+        : normalizeSidebarSessionSections(operations.state.ui?.sidebarSessionSections),
     syncTaskStatusFromWorkspaceBoard:
       sanitizedUpdates.syncTaskStatusFromWorkspaceBoard !== undefined
         ? sanitizedUpdates.syncTaskStatusFromWorkspaceBoard === true

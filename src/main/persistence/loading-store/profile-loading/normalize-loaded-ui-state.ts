@@ -13,6 +13,7 @@ import {
 import { isExistingPersistedProfile } from '../../../../shared/sidebar-list/sections/project-order-manual-default-notice'
 import { resolveUsagePercentageDisplayChangeNoticeDismissed } from '../../../../shared/status-bar/usage-percentage-display-change-notice'
 import { normalizePersistedWorkspaceStatuses } from '../../../../shared/workspace/status/workspace-statuses'
+import { normalizeSidebarSessionSections } from '../../../../shared/sidebar-sections/session-section-normalization'
 import {
   normalizeNotificationsMutedByWorktree,
   normalizeRightSidebarExplorerView,
@@ -255,6 +256,7 @@ export function normalizeLoadedUiState(
       parsed.ui?.notificationsMutedByWorktree
     ),
     workspaceStatuses,
+    sidebarSessionSections: normalizeSidebarSessionSections(parsed.ui?.sidebarSessionSections),
     _workspaceStatusesDefaultOrderMigrated: true,
     _workspaceStatusesReorderedDefaultRepaired: true,
     _workspaceStatusesDefaultWorkflowMigrated: true,

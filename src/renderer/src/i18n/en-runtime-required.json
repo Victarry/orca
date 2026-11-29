@@ -4208,6 +4208,10 @@
         "targetNotFolder": "\"{{name}}\" already exists at this location and is not a folder."
       }
     },
+    "sessionSections": {
+      "activeCount_one": "{{count}} active",
+      "activeCount_other": "{{count}} active"
+    },
     "wslHosts": {
       "addErrors": {
         "alreadyAdded": "{{distro}} is already a host.",

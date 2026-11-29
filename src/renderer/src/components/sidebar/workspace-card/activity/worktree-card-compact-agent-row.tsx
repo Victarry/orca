@@ -140,6 +140,7 @@ export const CompactAgentRow = React.memo(function CompactAgentRow({
 }: CompactAgentRowProps) {
   const intlLocale = useIntlLocale()
   const t = useTranslate()
+  const sectionDraggable = agent.rowSource !== 'subagent'
   const view = useClaudeAgentRowView(agent)
   const highlighted = view ? view.current && view.focused : isFocusedPane
   const hasChildDisclosure =
@@ -318,7 +319,7 @@ export const CompactAgentRow = React.memo(function CompactAgentRow({
 
   return (
     <div
-      draggable={false}
+      draggable={sectionDraggable}
       className={cn(
         'compact-agent-row agent-disclosure-row group/compact-agent-row min-w-0 cursor-pointer rounded-sm px-1 text-[11px] leading-none',
         'text-muted-foreground worktree-agent-row-hover',
@@ -336,7 +337,7 @@ export const CompactAgentRow = React.memo(function CompactAgentRow({
         sendTargetRow.onMouseDown(e)
       }}
       onPointerDown={(e) => e.stopPropagation()}
-      onDragStart={(e) => e.stopPropagation()}
+      onDragStart={sectionDraggable ? undefined : (e) => e.stopPropagation()}
       data-workspace-agent-row=""
       data-focused-agent-pane={highlighted ? 'true' : undefined}
       data-current={view?.current ? 'true' : undefined}

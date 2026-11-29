@@ -30,6 +30,7 @@ import {
   omitUndefinedValues,
   tolerateUnknownValues
 } from './ui-update-value-tolerance-params'
+import { ClientUiSidebarFields } from './client-ui-sidebar-fields-params'
 
 export const NullableString = lazyZodSchema(() => z.string().nullable())
 
@@ -198,8 +199,7 @@ export const UiUpdateFields = lazyZodSchema(() =>
       workspaceStatuses: z.array(WorkspaceStatusDefinition).optional(),
       workspaceBoardOpacity: z.number().finite().optional(),
       workspaceBoardColumnWidth: z.number().finite().optional(),
-      sidebarBotsHeight: z.number().finite().nullable().optional(),
-      sidebarProjectsFirst: z.boolean().optional(),
+      ...ClientUiSidebarFields,
       syncTaskStatusFromWorkspaceBoard: z.boolean().optional(),
       _workspaceStatusesDefaultOrderMigrated: z.boolean().optional(),
       _workspaceStatusesReorderedDefaultRepaired: z.boolean().optional(),

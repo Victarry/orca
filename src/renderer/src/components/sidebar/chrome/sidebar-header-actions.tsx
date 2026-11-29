@@ -11,6 +11,7 @@ import type { AddRepoDialogEntryRequest } from '../project-admission/dialog/add-
 import { AddProjectMenu } from '../project-admission/menu/AddProjectMenu'
 import SidebarWorkspaceOptionsMenu from '../worktree-list/controls/SidebarWorkspaceOptionsMenu'
 import { SIDEBAR_HEADER_REVEAL_ON_HOVER_CLASS } from '../sidebar-header-reveal'
+import { SidebarNewSectionButton } from '../sections/SidebarNewSectionButton'
 
 function AddProjectButton({
   preserveWorkspaceBoardOpen,
@@ -155,11 +156,12 @@ export function SidebarHeaderActions({
           {agentsViewActive ? null : (
             <div
               className={cn(
-                'flex shrink-0 items-center',
+                'flex shrink-0 items-center gap-1',
                 SIDEBAR_HEADER_REVEAL_ON_HOVER_CLASS,
                 addProjectOpen && 'can-hover:opacity-100'
               )}
             >
+              <SidebarNewSectionButton preserveWorkspaceBoardOpen />
               <AddProjectButton
                 preserveWorkspaceBoardOpen
                 onMenuOpenChange={(open) => updateMenuOpen('addProject', open)}

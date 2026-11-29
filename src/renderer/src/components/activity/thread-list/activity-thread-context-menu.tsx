@@ -21,6 +21,7 @@ import {
 } from './activity-clear-completed'
 import { activityThreadRowCopy } from '../threads/activity-thread-presentation'
 import type { AgentPaneThread } from '../threads/activity-thread-types'
+import { SessionSectionMoveMenuItems } from '@/components/sidebar/sections/SessionSectionMoveMenuItems'
 
 type CopyTarget = { key: string; label: string; value: string }
 
@@ -170,6 +171,7 @@ function ActivityThreadSingleMenuItems({
           {t('auto.components.activity.ActivityThreadContextMenu.goToWorkspace', 'Go to Workspace')}
         </ContextMenuItem>
       ) : null}
+      <SessionSectionMoveMenuItems sessionIds={[thread.paneKey]} leadingSeparator />
       <ContextMenuSeparator />
       {getActivityThreadCopyTargets(thread, canJump, t).map((target) => (
         <ContextMenuItem
@@ -243,6 +245,10 @@ function ActivityThreadBulkMenuItems({
             : t('auto.components.activity.ActivityThreadContextMenu.markUnread', 'Mark Unread')}
         </ContextMenuItem>
       )}
+      <SessionSectionMoveMenuItems
+        sessionIds={targets.map((target) => target.paneKey)}
+        leadingSeparator
+      />
       <ContextMenuSeparator />
       <ContextMenuItem
         disabled={clearable.length === 0}
