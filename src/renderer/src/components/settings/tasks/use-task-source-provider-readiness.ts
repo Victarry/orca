@@ -34,7 +34,6 @@ export function useTaskSourceProviderReadiness(
   const jiraStatusContextKey = useAppStore((s) => s.jiraStatusContextKey)
   const planeStatus = useAppStore((s) => s.planeStatus)
   const planeStatusChecked = useAppStore((s) => s.planeStatusChecked)
-  const planeStatusContextKey = useAppStore((s) => s.planeStatusContextKey)
   const linearConnected = useLinearProviderConnected()
   const linearStatusChecked = useAppStore((s) => s.linearStatusChecked)
   const linearStatusContextKey = useAppStore((s) => s.linearStatusContextKey)
@@ -69,7 +68,7 @@ export function useTaskSourceProviderReadiness(
     preflightStatus.glab.authenticated === true
   const jiraChecking = jiraStatusContextKey !== providerRuntimeContextKey || !jiraStatusChecked
   const jiraConnected = !jiraChecking && jiraStatus.connected === true
-  const planeChecking = planeStatusContextKey !== providerRuntimeContextKey || !planeStatusChecked
+  const planeChecking = !planeStatusChecked
   const planeConnected = !planeChecking && planeStatus.connected === true
   const linearChecking =
     linearStatusContextKey !== providerRuntimeContextKey || !linearStatusChecked

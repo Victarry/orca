@@ -19,7 +19,6 @@ export function useIntegrationProviderStatusRefresh(hostScope?: SettingsHostScop
   const jiraStatusChecked = useAppStore((s) => s.jiraStatusChecked)
   const jiraStatusContextKey = useAppStore((s) => s.jiraStatusContextKey)
   const planeStatusChecked = useAppStore((s) => s.planeStatusChecked)
-  const planeStatusContextKey = useAppStore((s) => s.planeStatusContextKey)
   const checkLinearConnection = useAppStore((s) => s.checkLinearConnection)
   const checkJiraConnection = useAppStore((s) => s.checkJiraConnection)
   const checkPlaneConnection = useAppStore((s) => s.checkPlaneConnection)
@@ -34,7 +33,6 @@ export function useIntegrationProviderStatusRefresh(hostScope?: SettingsHostScop
   const preflightStatusCurrent = preflightStatusContextKey === expectedPreflightContextKey
   const linearStatusCurrent = linearStatusContextKey === providerRuntimeContextKey
   const jiraStatusCurrent = jiraStatusContextKey === providerRuntimeContextKey
-  const planeStatusCurrent = planeStatusContextKey === providerRuntimeContextKey
   const pickedIdentity = hostScope?.available
     ? getEnvironmentRuntimeIdentityKey(
         hostScope.target.kind === 'environment' ? hostScope.target.environmentId : null
@@ -63,7 +61,7 @@ export function useIntegrationProviderStatusRefresh(hostScope?: SettingsHostScop
     if (!skipTaskTrackers && (!jiraStatusCurrent || !jiraStatusChecked)) {
       void checkJiraConnection()
     }
-    if (!planeStatusCurrent || !planeStatusChecked) {
+    if (!planeStatusChecked) {
       void checkPlaneConnection()
     }
     if (!preflightStatusCurrent || !preflightStatusChecked) {
@@ -81,8 +79,6 @@ export function useIntegrationProviderStatusRefresh(hostScope?: SettingsHostScop
     linearStatusCurrent,
     linearStatusContextKey,
     planeStatusChecked,
-    planeStatusCurrent,
-    planeStatusContextKey,
     expectedPreflightContextKey,
     preflightStatusChecked,
     preflightStatusContextKey,

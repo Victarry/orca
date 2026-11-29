@@ -18,7 +18,6 @@ import type {
 export type PlaneSlice = {
   planeStatus: PlaneConnectionStatus
   planeStatusChecked: boolean
-  planeStatusContextKey: string | null
   checkPlaneConnection: (force?: boolean) => Promise<void>
   connectPlane: (
     args: PlaneConnectArgs

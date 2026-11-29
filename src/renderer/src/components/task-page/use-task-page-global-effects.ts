@@ -36,7 +36,6 @@ export function useTaskPageGlobalEffects(model: TaskPageJiraSummaryGenerationMod
     expectedPreflightContextKey,
     jiraStatusContextKey,
     checkJiraConnection,
-    planeStatusContextKey,
     checkPlaneConnection,
     providerRuntimeContextKey,
     linearStatusReady,
@@ -143,7 +142,6 @@ export function useTaskPageGlobalEffects(model: TaskPageJiraSummaryGenerationMod
     jiraStatusReady,
     linearStatusContextKey,
     linearStatusReady,
-    planeStatusContextKey,
     planeStatusReady,
     providerRuntimeContextKey
   ])

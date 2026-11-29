@@ -6,15 +6,7 @@ import { Button } from '@/components/ui/button'
 import { useMountedRef } from '@/hooks/useMountedRef'
 import { useTranslate } from '@/i18n/use-translate'
 import { taskProviderErrorMessage } from '@/lib/work-items/task-provider-error-copy'
-import {
-  getProviderRuntimeContextKey,
-  hasRemoteProviderRuntime,
-  useProviderRuntimeSessionGeneration
-} from '@/runtime/hosts/observations/provider-runtime-context'
-import { recomputeOn } from '@/lib/recompute-on'
 import { useAppStore } from '@/store/index'
-import { getProviderAccountScope } from '../../provider-accounts/provider-account-scope'
-import { ProviderHostScopeControl } from '../../provider-accounts/ProviderHostScopeControl'
 import { UnsealedCredentialNotice } from '../../provider-accounts/UnsealedCredentialNotice'
 import { useIntegrationSubordinateRowClass } from '../presentation/integration-card-presentation'
 import {
@@ -29,38 +21,24 @@ export function PlaneIntegrationCard(): React.JSX.Element {
   const t = useTranslate()
   const planeStatus = useAppStore((s) => s.planeStatus)
   const planeStatusChecked = useAppStore((s) => s.planeStatusChecked)
-  const planeStatusContextKey = useAppStore((s) => s.planeStatusContextKey)
   const checkPlaneConnection = useAppStore((s) => s.checkPlaneConnection)
   const disconnectPlane = useAppStore((s) => s.disconnectPlane)
   const testPlaneConnection = useAppStore((s) => s.testPlaneConnection)
-  const settings = useAppStore((s) => s.settings)
   const mountedRef = useMountedRef()
 
   const [dialogOpen, setDialogOpen] = useState(false)
   const [testingSiteId, setTestingSiteId] = useState<string | null>(null)
   const [testResultBySite, setTestResultBySite] = useState<Record<string, VerificationResult>>({})
 
-  const providerRuntimeSessionGeneration = useProviderRuntimeSessionGeneration()
-  const providerRuntimeContextKey = recomputeOn([providerRuntimeSessionGeneration], () =>
-    getProviderRuntimeContextKey(settings)
-  )
-  const contextMatches = planeStatusContextKey === providerRuntimeContextKey
-  const checking = !contextMatches || !planeStatusChecked
-  const connected = contextMatches && planeStatus.connected
+  const checking = !planeStatusChecked
+  const connected = planeStatusChecked && planeStatus.connected
   const sites = planeStatus.sites ?? []
   const siteCount = sites.length || (connected ? 1 : 0)
-  const accountScope = getProviderAccountScope(settings, t)
-  const credentialCopy = hasRemoteProviderRuntime(settings)
-    ? t(
-        'plane.integrationCard.remoteCredentialCopy',
-        'Connect a self-hosted Plane instance with a Personal API key. Credentials are stored encrypted on the selected remote runtime.'
-      )
-    : t(
-        'plane.integrationCard.localCredentialCopy',
-        'Connect a self-hosted Plane instance over HTTP or HTTPS with a Personal API key. Credentials stay local and encrypted on this computer.'
-      )
+  const credentialCopy = t(
+    'plane.integrationCard.localCredentialCopy',
+    'Connect a self-hosted Plane instance over HTTP or HTTPS with a Personal API key. Credentials stay local and encrypted on this computer.'
+  )
   const subordinateRowClass = useIntegrationSubordinateRowClass('flex items-center gap-3')
-  const accountScopeRowClass = useIntegrationSubordinateRowClass('text-xs')
 
   const handleDisconnect = async (siteId?: string): Promise<void> => {
     await disconnectPlane(siteId)
@@ -135,14 +113,6 @@ export function PlaneIntegrationCard(): React.JSX.Element {
         <UnsealedCredentialNotice
           protection={planeStatus.credentialProtection ?? null}
           credentialName={t('plane.integrationCard.apiKeyName', 'Your Plane API key')}
-        />
-        <ProviderHostScopeControl
-          labelPrefix={t(
-            'auto.components.settings.task.tracker.integration.cards.account_scope_prefix',
-            'Account scope'
-          )}
-          scope={accountScope}
-          className={accountScopeRowClass}
         />
         {connected && sites.length > 0 ? (
           <div className="space-y-2">

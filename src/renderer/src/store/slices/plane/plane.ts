@@ -1,6 +1,5 @@
 import type { StateCreator } from 'zustand'
 import type { AppState } from '../../types'
-import { getProviderRuntimeContextKey } from '@/runtime/hosts/observations/provider-runtime-context'
 import type { PlaneConnectionStatus } from '../../../../../shared/plane/plane-types'
 import type { PlaneSlice } from './plane-slice-contract'
 
@@ -12,48 +11,32 @@ const EMPTY_PLANE_STATUS: PlaneConnectionStatus = {
   selectedSiteId: null
 }
 
-let inFlightStatusCheck: { contextKey: string; promise: Promise<void> } | null = null
+let inFlightStatusCheck: Promise<void> | null = null
 
 export const createPlaneSlice: StateCreator<AppState, [], [], PlaneSlice> = (set, get) => ({
   planeStatus: EMPTY_PLANE_STATUS,
   planeStatusChecked: false,
-  planeStatusContextKey: null,
 
   checkPlaneConnection: async (force = false) => {
-    const contextKey = getProviderRuntimeContextKey(get().settings)
-    if (!force && get().planeStatusChecked && get().planeStatusContextKey === contextKey) {
+    if (!force && get().planeStatusChecked) {
       return
     }
-    if (!force && inFlightStatusCheck?.contextKey === contextKey) {
-      return inFlightStatusCheck.promise
+    if (!force && inFlightStatusCheck) {
+      return inFlightStatusCheck
     }
     const promise = (async () => {
       try {
         const status = await window.api.plane.status()
-        if (getProviderRuntimeContextKey(get().settings) !== contextKey) {
-          return
-        }
-        set({
-          planeStatus: status,
-          planeStatusChecked: true,
-          planeStatusContextKey: contextKey
-        })
+        set({ planeStatus: status, planeStatusChecked: true })
       } catch {
-        if (getProviderRuntimeContextKey(get().settings) !== contextKey) {
-          return
-        }
-        set({
-          planeStatus: EMPTY_PLANE_STATUS,
-          planeStatusChecked: true,
-          planeStatusContextKey: contextKey
-        })
+        set({ planeStatus: EMPTY_PLANE_STATUS, planeStatusChecked: true })
       }
     })().finally(() => {
-      if (inFlightStatusCheck?.promise === promise) {
+      if (inFlightStatusCheck === promise) {
         inFlightStatusCheck = null
       }
     })
-    inFlightStatusCheck = { contextKey, promise }
+    inFlightStatusCheck = promise
     return promise
   },
 
@@ -71,16 +54,8 @@ export const createPlaneSlice: StateCreator<AppState, [], [], PlaneSlice> = (set
   },
 
   selectPlaneSite: async (siteId) => {
-    const contextKey = getProviderRuntimeContextKey(get().settings)
     const status = await window.api.plane.selectSite({ siteId })
-    if (getProviderRuntimeContextKey(get().settings) !== contextKey) {
-      return
-    }
-    set({
-      planeStatus: status,
-      planeStatusChecked: true,
-      planeStatusContextKey: contextKey
-    })
+    set({ planeStatus: status, planeStatusChecked: true })
   },
 
   testPlaneConnection: (siteId) => window.api.plane.testConnection(siteId ? { siteId } : undefined),
