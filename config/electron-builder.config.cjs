@@ -186,6 +186,9 @@ const extraMetadata = buildElectronBuilderExtraMetadata({
 const devChannelRepo = isHourlyChannel ? 'orca-hourly' : isAdhocChannel ? 'orca-adhoc' : null
 const isPersonalDev =
   !isMacRelease && !isWinDevChannel && !isLinuxDevChannel && process.env.ORCA_PERSONAL_DEV === '1'
+const localMacSigningIdentity = process.env.CSC_NAME?.trim()
+const hasLocalMacSigningCert =
+  !isMacRelease && Boolean(localMacSigningIdentity && localMacSigningIdentity !== '-')
 const appId = isPersonalDev ? 'com.stablyai.orca.plane-dev' : 'com.stablyai.orca'
 const productName = isPersonalDev ? 'Orca Plane Dev' : 'Orca'
 const personalDevUserDataDirName = 'orca-plane-dev'
@@ -961,9 +964,11 @@ module.exports = {
     icon: 'resources/build/icon.icns',
     entitlements: 'resources/build/entitlements.mac.plist',
     entitlementsInherit: 'resources/build/entitlements.mac.plist',
-    ...(isMacRelease
+    ...(isMacRelease || hasLocalMacSigningCert
       ? { sign: resolve(__dirname, './scripts/desktop-distribution/macos/sign-mac-app.mjs') }
       : {}),
+    // Local self-signed certs do not need Apple's TSA; skipping remote timestamping avoids per-batch network latency.
+    ...(hasLocalMacSigningCert ? { timestamp: 'none' } : {}),
     signIgnore: [
       ...bundledRipgrepMacSignIgnore,
       ...orcadTemplateMacSignIgnore,
