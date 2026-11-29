@@ -3,6 +3,7 @@
 import { getIntlLocale, translate } from '@/i18n/i18n'
 import type { AutomationConnectorEventTrigger } from '../../../../shared/automation-event-triggers'
 import type { AutomationGoogleTrigger } from '../../../../shared/automation-google-triggers'
+import type { AutomationPlaneTrigger } from '../../../../shared/automation-plane-triggers'
 import { isConnectorWorkspaceRef, isRefOf } from '../../../../shared/connector-place-names'
 
 type Rule = Pick<
@@ -240,6 +241,17 @@ export function googleTriggerPhrases(rule: AutomationGoogleTrigger): string[] {
       : []),
     ...(rule.label
       ? [translate('bots.automations.google.label', 'labelled {{label}}', { label: rule.label })]
+      : [])
+  ]
+}
+
+export function planeTriggerPhrases(rule: AutomationPlaneTrigger): string[] {
+  return [
+    ...(rule.in?.length
+      ? [translate('automations.botEvents.in', 'in {{places}}', { places: rule.in.join(', ') })]
+      : []),
+    ...(rule.subject
+      ? [translate('automations.botEvents.subject', 'on {{subject}}', { subject: rule.subject })]
       : [])
   ]
 }

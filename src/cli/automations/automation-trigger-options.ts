@@ -24,6 +24,8 @@ import {
 import { WEBHOOK_TRIGGER_OPTIONS } from '../webhooks/webhook-trigger-spec'
 import { GOOGLE_TRIGGER_OPTIONS } from '../google/google-event-trigger-spec'
 import { GOOGLE_EVENT_SOURCES } from '../../shared/automation-google-triggers'
+import { isPlaneTrigger, PLANE_EVENT_SOURCES } from '../../shared/automation-plane-triggers'
+import { PLANE_TRIGGER_OPTIONS } from '../plane/plane-event-trigger-spec'
 
 // Offered only for a bot whose host's Orca Cloud takes webhooks.
 const ALL_SOURCES: readonly AutomationEventSource[] = [
@@ -31,6 +33,7 @@ const ALL_SOURCES: readonly AutomationEventSource[] = [
   'github',
   'linear',
   ...GOOGLE_EVENT_SOURCES,
+  ...PLANE_EVENT_SOURCES,
   'webhook'
 ]
 
@@ -60,6 +63,11 @@ export function formatAutomationTriggerOptions(
       return bot && !heard?.includes(source)
         ? `${source}: none of these start ${bot.name}: Google is off for it. Its owner can turn it on with \`orca google bot "${bot.name}" --on\`.`
         : GOOGLE_TRIGGER_OPTIONS[source]
+    }
+    if (isPlaneTrigger({ source })) {
+      return bot && !heard?.includes(source)
+        ? `plane: none of these start ${bot.name}: no local Plane site is connected. Connect Plane in Settings › Integrations or run \`orca plane connection add\`.`
+        : PLANE_TRIGGER_OPTIONS
     }
     const words: Record<string, string> = EVENT_WORDS[source]
     if (bot && !heard?.includes(source)) {

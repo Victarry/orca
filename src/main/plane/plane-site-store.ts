@@ -181,6 +181,10 @@ export async function getPlaneSiteFile(): Promise<PlaneSiteFile> {
   return selectableSiteFile(file)
 }
 
+export async function listPlaneSites(): Promise<PlaneSite[]> {
+  return (await getPlaneSiteFile()).sites
+}
+
 export async function writePlaneSiteFile(file: PlaneSiteFile): Promise<void> {
   return inCredentialFileOrder(getSiteFilePath(), async () => {
     await ensureDir(getOrcaDir())

@@ -139,9 +139,12 @@ function parseResultsTo(raw: string | undefined): AutomationBotResultsTo | undef
   if (place && kind === 'linear') {
     return { linearIssue: place }
   }
+  if (place && kind === 'plane') {
+    return { planeIssue: place }
+  }
   throw new RuntimeClientError(
     'invalid_argument',
-    '--results-to must be chat, thread, none, channel:<channel> or linear:<issue>'
+    '--results-to must be chat, thread, none, channel:<channel>, linear:<issue> or plane:<issue>'
   )
 }
 

@@ -93,6 +93,7 @@ export const BOT_CONNECTOR_NAMES: Record<BotPackageConnector, string> = {
   slack: 'Slack',
   linear: 'Linear',
   google: 'Google',
+  plane: 'Plane',
   composio: 'Apps'
 }
 

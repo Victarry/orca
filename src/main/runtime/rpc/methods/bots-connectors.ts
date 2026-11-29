@@ -10,6 +10,7 @@ import { readGhSignIn } from '../../../bots/bot-local-sign-ins'
 import { orcaSignInServer } from '../../../bots/orca-sign-in-server'
 import { resolveGoogleConnect } from '../../../google/google-connect-slot'
 import { readGoogleDefaultAccount } from '../../../google/google-credential-store'
+import { getPlaneStatus } from '../../../plane/plane-api-client'
 import { botOfSession } from '../../../bots/bot-session-tabs'
 import { defineMethod, InvalidArgumentError } from '../core'
 import { CONNECTOR_ACT_METHOD } from './connector-act'
@@ -75,6 +76,7 @@ export const BOT_CONNECTORS_METHOD = defineMethod({
                 : 'Orca Cloud could not list them.'
         }
     const googleConnect = await resolveGoogleConnect()
+    const planeStatus = await getPlaneStatus().catch(() => ({ connected: false, sites: [] }))
     return {
       bot: bot.name,
       services: botConnectorServices(
@@ -91,7 +93,11 @@ export const BOT_CONNECTORS_METHOD = defineMethod({
           linear: (await runtime.linearStatus()).connected,
           google: (await googleConnect?.accounts()) ?? [],
           googleApp: Boolean(await googleConnect?.client()),
-          googleDefault: googleConnect ? await readGoogleDefaultAccount() : { email: null }
+          googleDefault: googleConnect ? await readGoogleDefaultAccount() : { email: null },
+          plane: {
+            connected: planeStatus.connected,
+            sites: planeStatus.sites ?? []
+          }
         },
         sources
       ),

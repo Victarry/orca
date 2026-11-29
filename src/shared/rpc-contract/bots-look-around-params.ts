@@ -66,10 +66,14 @@ export const BotConnectorOffer = lazyZodSchema(() =>
       source: z.enum(OFFER_SOURCES),
       workspace: z.string().trim().min(1).max(200).optional()
     })
-    .refine((offer) => offer.source !== 'google' || offer.workspace === undefined, {
-      message: 'Google takes no --workspace.',
-      path: ['workspace']
-    })
+    .refine(
+      (offer) =>
+        (offer.source !== 'google' && offer.source !== 'plane') || offer.workspace === undefined,
+      {
+        message: 'Google and Plane take no --workspace.',
+        path: ['workspace']
+      }
+    )
 )
 
 export type BotConnectorOfferParams = z.infer<typeof BotConnectorOffer>

@@ -17,6 +17,7 @@ import {
   BotSlackIconUpload,
   BotSlackIconWanted
 } from '../../../../shared/rpc-contract/bot-avatar-params'
+import { listPlaneSites } from '../../../plane/plane-site-store'
 import { readSharedBotActivity } from '../../../bots/bot-activity-host'
 import { runtimeBotChats, startBotSession, botOnAgent } from '../../../bots/bot-chat-session'
 import { showBotSessionTab } from '../../../bots/bot-session-tab-show'
@@ -120,6 +121,7 @@ export const BOT_METHODS = [
           githubWorkflows: false,
           githubCiFinished: false
         }),
+        planeConnected: (await listPlaneSites().catch(() => [])).length > 0,
         signInServer
       }
     }

@@ -21,16 +21,20 @@ export function withBotResultsPlace(resultsTo: PostedResultsTo, place: string): 
   if (place === botResultsPlace(resultsTo)) {
     return resultsTo
   }
-  return 'channel' in resultsTo ? { channel: place } : { linearIssue: place }
+  return 'channel' in resultsTo
+    ? { channel: place }
+    : 'planeIssue' in resultsTo
+      ? { planeIssue: place }
+      : { linearIssue: place }
 }
 
-export type BotResultsToChoice = 'chat' | 'thread' | 'channel' | 'linear' | 'none'
+export type BotResultsToChoice = 'chat' | 'thread' | 'channel' | 'linear' | 'plane' | 'none'
 
 export function botResultsToChoice(resultsTo: AutomationBotResultsTo): BotResultsToChoice {
   if (typeof resultsTo !== 'object') {
     return resultsTo
   }
-  return 'channel' in resultsTo ? 'channel' : 'linear'
+  return 'channel' in resultsTo ? 'channel' : 'planeIssue' in resultsTo ? 'plane' : 'linear'
 }
 
 export function botResultsToOf(choice: BotResultsToChoice): AutomationBotResultsTo {
@@ -39,6 +43,8 @@ export function botResultsToOf(choice: BotResultsToChoice): AutomationBotResults
       return { channel: '' }
     case 'linear':
       return { linearIssue: '' }
+    case 'plane':
+      return { planeIssue: '' }
     case 'chat':
     case 'thread':
     case 'none':
@@ -59,10 +65,10 @@ export function botEventsHaveThreads(
   )
 }
 
-/** The place a channel or Linear result still needs before it can be saved, or null. */
+/** The place a channel, Linear, or Plane result still needs before it can be saved, or null. */
 export function missingBotResultsPlace(
   target: Pick<AutomationBotTarget, 'resultsTo'>
-): 'channel' | 'linear' | null {
+): 'channel' | 'linear' | 'plane' | null {
   const { resultsTo } = target
   if (typeof resultsTo !== 'object') {
     return null
@@ -70,6 +76,9 @@ export function missingBotResultsPlace(
   // A key, a link or a saved ref; the host looks it up on save.
   if ('channel' in resultsTo) {
     return resultsTo.channel.trim() ? null : 'channel'
+  }
+  if ('planeIssue' in resultsTo) {
+    return resultsTo.planeIssue.trim() ? null : 'plane'
   }
   return resultsTo.linearIssue.trim() ? null : 'linear'
 }
@@ -89,7 +98,11 @@ function resultsKey(target: AutomationBotTarget): string {
   if (typeof resultsTo !== 'object') {
     return resultsTo
   }
-  return 'channel' in resultsTo ? `channel:${resultsTo.channel}` : `linear:${resultsTo.linearIssue}`
+  return 'channel' in resultsTo
+    ? `channel:${resultsTo.channel}`
+    : 'planeIssue' in resultsTo
+      ? `plane:${resultsTo.planeIssue}`
+      : `linear:${resultsTo.linearIssue}`
 }
 
 /** Unchanged targets are left out of an edit. */

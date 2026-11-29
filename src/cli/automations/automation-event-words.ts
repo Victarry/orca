@@ -55,7 +55,13 @@ export const EVENT_WORDS: EventWords = {
   },
   webhook: { call: "the automation's webhook URL is called" },
   gmail: { new_email: 'a new email arrives' },
-  calendar: { starting_soon: 'an event on your calendar starts soon' }
+  calendar: { starting_soon: 'an event on your calendar starts soon' },
+  plane: {
+    issue_created: 'a Plane issue is created',
+    assigned: 'a Plane issue is assigned',
+    issue_moved: 'a Plane issue moves to another state',
+    comment: 'someone comments on a Plane issue'
+  }
 }
 
 // What a source never starts on, so the bot can say so when it confirms a trigger.

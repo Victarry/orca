@@ -24590,7 +24590,13 @@
           "calendar": {
             "starting_soon": "Meeting starting soon"
           },
-          "other": "Event"
+          "other": "Event",
+          "plane": {
+            "assigned": "Assigned",
+            "comment": "Comment",
+            "issue_created": "Issue created",
+            "issue_moved": "Issue moved"
+          }
         },
         "afterThirtyDays": "After 30 days",
         "cancel": "Cancel",
@@ -24612,7 +24618,8 @@
         "until": "Until {{time}}",
         "updatedAutomation": "Updated automation",
         "waiting": "Waiting",
-        "waitsFor": "Waits for"
+        "waitsFor": "Waits for",
+        "plane": "Plane"
       },
       "slackMirror": {
         "ownDm": "Also posts to your DM with {{bot}}",
@@ -29877,7 +29884,12 @@
       "agentInChat": "This chat's agent",
       "agentInChatHelp": "A run in a chat continues on that chat's agent.",
       "sessionInChat": "Continues the chat",
-      "agentSameAsBot": "Same as {{name}}"
+      "agentSameAsBot": "Same as {{name}}",
+      "resultsToPlane": "A Plane issue",
+      "resultsToPlaneNeedsPlane": "A Plane issue (connect Plane first)",
+      "planeIssuePlaceholder": "Issue key (e.g. VIC-301) or a Plane link",
+      "planeIssueLabel": "Plane issue",
+      "planeIssueInvalid": "Enter the Plane issue to send results to, like VIC-301."
     },
     "botEvents": {
       "label": "Events",
@@ -31088,7 +31100,11 @@
         "linearIssueMoved": "When a Linear issue moves",
         "webhookCall": "When its webhook is called",
         "gmailNewEmail": "On a new email",
-        "calendarStartingSoon": "Before a meeting starts"
+        "calendarStartingSoon": "Before a meeting starts",
+        "planeIssueCreated": "When a Plane issue is created",
+        "planeAssigned": "When assigned in Plane",
+        "planeIssueMoved": "When a Plane issue moves",
+        "planeComment": "On a Plane comment"
       },
       "google": {
         "minutesBefore": "{{count}} min before",
@@ -34875,6 +34891,9 @@
       "backlog": "Backlog",
       "completed": "Completed",
       "cancelled": "Cancelled"
+    },
+    "offerCard": {
+      "description": "Connect your self-hosted Plane instance directly on this computer. Works without Orca Cloud."
     }
   }
 }

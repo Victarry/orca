@@ -46,6 +46,11 @@ export function botTargetError(target: AutomationBotTarget): string | null {
         'automations.botTarget.linearIssueInvalid',
         'Enter the Linear issue to send results to, like ENG-123.'
       )
+    case 'plane':
+      return translate(
+        'automations.botTarget.planeIssueInvalid',
+        'Enter the Plane issue to send results to, like VIC-301.'
+      )
     case null:
       return null
   }

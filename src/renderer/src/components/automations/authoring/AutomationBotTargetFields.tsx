@@ -10,6 +10,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { useTranslate } from '@/i18n/use-translate'
+import { useAppStore } from '@/store/index'
 import type { AutomationBotTarget } from '../../../../../shared/automations/automation-definition'
 import type { Bot } from '../../../../../shared/bot-types'
 import { AUTOMATION_EDITOR_SECTION_LABEL_CLASS, Field } from '../automation-page-parts'
@@ -46,6 +47,7 @@ export function AutomationBotTargetFields({
   onChange
 }: AutomationBotTargetFieldsProps): React.JSX.Element {
   const t = useTranslate()
+  const planeConnected = useAppStore((s) => s.planeStatus.connected)
   const threadReady = threadReplies && hasEventThread && target.runsIn === 'new'
   const botName = bot?.name ?? ''
   const chatLabel = t('automations.botTarget.chat', "{{name}}'s Chat", { name: botName })
@@ -139,6 +141,14 @@ export function AutomationBotTargetFields({
                     'A Linear issue (connect Linear first)'
                   )}
             </SelectItem>
+            <SelectItem value="plane" disabled={!planeConnected && choice !== 'plane'}>
+              {planeConnected
+                ? t('automations.botTarget.resultsToPlane', 'A Plane issue')
+                : t(
+                    'automations.botTarget.resultsToPlaneNeedsPlane',
+                    'A Plane issue (connect Plane first)'
+                  )}
+            </SelectItem>
             <SelectItem value="none">
               {t('automations.botTarget.resultsToNone', 'Nowhere')}
             </SelectItem>
@@ -150,15 +160,22 @@ export function AutomationBotTargetFields({
             placeholder={
               choice === 'channel'
                 ? t('automations.botTarget.channelPlaceholder', '#channel or a Slack link')
-                : t(
-                    'automations.botTarget.linearIssuePlaceholder',
-                    'Issue key (e.g. ENG-123) or a Linear link'
-                  )
+                : choice === 'plane'
+                  ? t(
+                      'automations.botTarget.planeIssuePlaceholder',
+                      'Issue key (e.g. VIC-301) or a Plane link'
+                    )
+                  : t(
+                      'automations.botTarget.linearIssuePlaceholder',
+                      'Issue key (e.g. ENG-123) or a Linear link'
+                    )
             }
             aria-label={
               choice === 'channel'
                 ? t('automations.botTarget.channelLabel', 'Channel')
-                : t('automations.botTarget.linearIssueLabel', 'Linear issue')
+                : choice === 'plane'
+                  ? t('automations.botTarget.planeIssueLabel', 'Plane issue')
+                  : t('automations.botTarget.linearIssueLabel', 'Linear issue')
             }
             onChange={(event) =>
               onChange({ ...target, resultsTo: withBotResultsPlace(posted, event.target.value) })

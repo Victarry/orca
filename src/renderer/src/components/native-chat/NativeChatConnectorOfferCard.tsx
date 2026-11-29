@@ -25,6 +25,7 @@ import {
 } from './NativeChatCardFrame'
 import { NativeChatOfferActions, useNativeChatOffer } from './NativeChatOfferActions'
 import { NativeChatGoogleOfferCard } from './NativeChatGoogleOfferCard'
+import { NativeChatPlaneOfferCard } from './NativeChatPlaneOfferCard'
 import { notReaching, ServerSignInOffer, SignInOffer } from './NativeChatSignInOffer'
 import { OrcaCloudSignInLine, orcaCloudSignInReason } from '../bots/orca-cloud-sign-in'
 import { useOrcaCloudNeedsSignIn } from '../bots/orca-cloud-signed-out'
@@ -84,6 +85,7 @@ function offerFootnote(source: ConnectorOfferSource): string | null {
       )
     case 'slack':
     case 'google':
+    case 'plane':
       return null
   }
 }
@@ -108,12 +110,15 @@ function OfferCard({
   const wanted = offer.workspace?.toLowerCase()
   const connected = wanted
     ? names.some((name) => name.toLowerCase() === wanted)
-    : connectorAdded(bot, offer.source)
+    : offer.source === 'plane'
+      ? false
+      : connectorAdded(bot, offer.source)
   const label = connector?.label ?? offer.source
   // Connected, but its host's sign-in keeps the events away: never reads as done.
   const paused = connected && pause != null
   const footnote = offerFootnote(offer.source)
-  const addsWorkspace = offer.workspace !== undefined && connectorAdded(bot, offer.source)
+  const addsWorkspace =
+    offer.workspace !== undefined && offer.source !== 'plane' && connectorAdded(bot, offer.source)
   const actionLabel = addsWorkspace
     ? offer.source === 'github'
       ? t('components.native-chat.connectorOffer.addOrg', 'Add org')
@@ -121,12 +126,13 @@ function OfferCard({
     : t('components.native-chat.connectorOffer.connectService', 'Connect {{service}}', {
         service: label
       })
+  const source = offer.source
   const footer = connected ? (
     // Connected still adds access: GitHub repositories or organizations, or another workspace.
-    offer.source === 'google' ? undefined : (
+    source === 'google' || source === 'plane' ? undefined : (
       <NativeChatCardActions>
-        <Button type="button" variant="outline" size="sm" onClick={() => setup.start(offer.source)}>
-          {connectorAddAccessLabel(offer.source)}
+        <Button type="button" variant="outline" size="sm" onClick={() => setup.start(source)}>
+          {connectorAddAccessLabel(source)}
         </Button>
       </NativeChatCardActions>
     )
@@ -135,7 +141,11 @@ function OfferCard({
       <Button
         type="button"
         size="sm"
-        onClick={() => setup.start(offer.source, { workspace: offer.workspace })}
+        onClick={() => {
+          if (source !== 'plane') {
+            setup.start(source, { workspace: offer.workspace })
+          }
+        }}
       >
         {actionLabel}
       </Button>
@@ -176,7 +186,9 @@ function OfferCard({
         ) : null))
       ) : (
         <>
-          <p className="mt-0.5">{connectorDescription(offer.source)}</p>
+          <p className="mt-0.5">
+            {offer.source === 'plane' ? '' : connectorDescription(offer.source)}
+          </p>
           {footnote ? <p className="mt-0.5 text-xs text-muted-foreground">{footnote}</p> : null}
         </>
       )}
@@ -230,6 +242,8 @@ function SourceOffer(props: OfferProps): React.JSX.Element {
       return <GitHubOffer {...props} />
     case 'google':
       return <NativeChatGoogleOfferCard bot={props.bot} messageId={props.messageId} />
+    case 'plane':
+      return <NativeChatPlaneOfferCard bot={props.bot} messageId={props.messageId} />
     case 'linear':
       return (
         <OfferCard
@@ -264,9 +278,12 @@ export function NativeChatConnectorOfferCard({
     )
   }
   const source = offer.source
-  // Google's events come from the host's own Google sign-in, not through Orca Cloud.
+  // Google and Plane run locally on this host, never through Orca Cloud.
   if (source === 'google') {
     return <NativeChatGoogleOfferCard bot={bot} messageId={messageId} />
+  }
+  if (source === 'plane') {
+    return <NativeChatPlaneOfferCard bot={bot} messageId={messageId} />
   }
   const props = { bot, offer: { ...offer, source }, messageId }
   return bot.hostId === LOCAL_EXECUTION_HOST_ID ? (

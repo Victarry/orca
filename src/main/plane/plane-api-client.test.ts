@@ -13,6 +13,7 @@ vi.mock('node:os', async (importOriginal) => {
   return { ...actual, homedir: homedirMock }
 })
 
+import { _resetSecretStoreForTests, setSecretStore } from '../../shared/secure-storage/secret-store'
 import {
   addPlaneIssueComment,
   clearPlaneMetadataCache,
@@ -41,6 +42,18 @@ describe('plane-api-client', () => {
   beforeEach(() => {
     tempHome = mkdtempSync(join(tmpdir(), 'orca-plane-test-'))
     homedirMock.mockReturnValue(tempHome)
+    setSecretStore({
+      isEncryptionAvailable: () => true,
+      encryptString: (plainText) => Buffer.from(`enc:${plainText}`, 'utf-8'),
+      decryptString: (cipher) => {
+        const text = cipher.toString('utf-8')
+        if (!text.startsWith('enc:')) {
+          throw new Error('corrupt')
+        }
+        return text.slice(4)
+      },
+      describeProtectionGap: () => null
+    })
     resetPlaneSiteStoreCaches()
     clearPlaneMetadataCache()
   })
@@ -49,6 +62,7 @@ describe('plane-api-client', () => {
     setPlaneHttpTestHooks({})
     resetPlaneSiteStoreCaches()
     clearPlaneMetadataCache()
+    _resetSecretStoreForTests()
     rmSync(tempHome, { recursive: true, force: true })
   })
 
@@ -83,7 +97,7 @@ describe('plane-api-client', () => {
             email: 'alice@example.internal'
           })
         }
-        if (path === '/api/v1/workspaces/agentic-rl-dev/projects/') {
+        if (path === '/api/v1/workspaces/demo-workspace/projects/') {
           if (!rateLimitedOnce && parsedUrl.searchParams.get('per_page') !== '1') {
             rateLimitedOnce = true
             return jsonResponse({ detail: 'throttled' }, 429, { 'Retry-After': '1' })
@@ -93,7 +107,7 @@ describe('plane-api-client', () => {
             next_page_results: false
           })
         }
-        if (path === `/api/v1/workspaces/agentic-rl-dev/projects/${projectId}/states/`) {
+        if (path === `/api/v1/workspaces/demo-workspace/projects/${projectId}/states/`) {
           return jsonResponse({
             results: [
               { id: stateStartedId, name: 'In Progress', group: 'started', color: '#eab308' },
@@ -102,19 +116,19 @@ describe('plane-api-client', () => {
             next_page_results: false
           })
         }
-        if (path === `/api/v1/workspaces/agentic-rl-dev/projects/${projectId}/labels/`) {
+        if (path === `/api/v1/workspaces/demo-workspace/projects/${projectId}/labels/`) {
           return jsonResponse({
             results: [{ id: 'lbl-1', name: 'infra', color: '#059669' }],
             next_page_results: false
           })
         }
-        if (path === `/api/v1/workspaces/agentic-rl-dev/projects/${projectId}/members/`) {
+        if (path === `/api/v1/workspaces/demo-workspace/projects/${projectId}/members/`) {
           return jsonResponse([
             { id: 'user-1', display_name: 'Alice', email: 'alice@example.internal' }
           ])
         }
         if (
-          path === `/api/v1/workspaces/agentic-rl-dev/projects/${projectId}/work-items/` &&
+          path === `/api/v1/workspaces/demo-workspace/projects/${projectId}/work-items/` &&
           method === 'GET'
         ) {
           return jsonResponse({
@@ -135,7 +149,7 @@ describe('plane-api-client', () => {
             next_page_results: false
           })
         }
-        if (path === '/api/v1/workspaces/agentic-rl-dev/work-items/VIC-301/') {
+        if (path === '/api/v1/workspaces/demo-workspace/work-items/VIC-301/') {
           return jsonResponse({
             id: issueId,
             sequence_id: 301,
@@ -151,13 +165,13 @@ describe('plane-api-client', () => {
         }
         if (
           path ===
-            `/api/v1/workspaces/agentic-rl-dev/projects/${projectId}/work-items/${issueId}/` &&
+            `/api/v1/workspaces/demo-workspace/projects/${projectId}/work-items/${issueId}/` &&
           method === 'PATCH'
         ) {
           return jsonResponse({ id: issueId, sequence_id: 301, state: stateDoneId })
         }
         if (
-          path === `/api/v1/workspaces/agentic-rl-dev/projects/${projectId}/work-items/` &&
+          path === `/api/v1/workspaces/demo-workspace/projects/${projectId}/work-items/` &&
           method === 'POST'
         ) {
           return jsonResponse({
@@ -174,14 +188,14 @@ describe('plane-api-client', () => {
         }
         if (
           path ===
-            `/api/v1/workspaces/agentic-rl-dev/projects/${projectId}/work-items/${issueId}/comments/` &&
+            `/api/v1/workspaces/demo-workspace/projects/${projectId}/work-items/${issueId}/comments/` &&
           method === 'POST'
         ) {
           return jsonResponse({ id: 'cmt-1' })
         }
         if (
           path ===
-            `/api/v1/workspaces/agentic-rl-dev/projects/${projectId}/work-items/${issueId}/comments/` &&
+            `/api/v1/workspaces/demo-workspace/projects/${projectId}/work-items/${issueId}/comments/` &&
           method === 'GET'
         ) {
           return jsonResponse({
@@ -201,12 +215,12 @@ describe('plane-api-client', () => {
     })
 
     const connected = await connectPlane({
-      baseUrl: 'http://172.27.133.112:18880',
-      workspaceSlug: 'agentic-rl-dev',
+      baseUrl: 'http://plane.internal:18880',
+      workspaceSlug: 'demo-workspace',
       apiKey: secretKey,
       displayName: 'Self-Hosted Plane'
     })
-    expect(connected.ok).toBe(true)
+    expect(connected.ok, connected.ok ? '' : connected.error).toBe(true)
 
     const status = await getPlaneStatus()
     expect(status.connected).toBe(true)
@@ -220,7 +234,7 @@ describe('plane-api-client', () => {
       title: 'Integrate Plane CE',
       description: 'Hello Plane',
       priority: 'high',
-      url: 'http://172.27.133.112:18880/agentic-rl-dev/browse/VIC-301/'
+      url: 'http://plane.internal:18880/demo-workspace/browse/VIC-301/'
     })
 
     const detail = await getPlaneIssue('VIC-301')

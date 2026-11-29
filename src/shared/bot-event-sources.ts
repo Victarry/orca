@@ -8,6 +8,7 @@ import {
   type ConnectorEventSource
 } from './automation-event-triggers'
 import { isGoogleTrigger } from './automation-google-triggers'
+import { isPlaneTrigger } from './automation-plane-triggers'
 import type { Automation } from './automations/automation-definition'
 import type { Bot } from './bot-types'
 import { CONNECTOR_SOURCE_NAMES } from './connectors/external-conversation-link'
@@ -22,7 +23,9 @@ import {
 // cloudSignedOut: the bot's host isn't signed in to Orca Cloud (orcaCloudNeedsSignIn), so nothing
 // reaches it through Orca Cloud.
 export type BotConnectors = Pick<Bot, 'name'> &
-  Partial<Pick<Bot, 'slack' | 'github' | 'linear' | 'google'>> & {
+  Partial<Pick<Bot, 'slack' | 'github' | 'linear' | 'google' | 'plane'>> & {
+    /** Whether this host has at least one connected local Plane site. */
+    planeConnected?: boolean
     webhooks?: boolean
     cloudSignedOut?: boolean
     /** Its host is a headless Orca server by this name, whose signed-out copy names it; null on a
@@ -49,7 +52,9 @@ export function botEventSources(bot: BotConnectors): AutomationEventSource[] {
     webhook: bot.webhooks === true,
     // Google events come from this host's own sign-in, once the owner turns Google on for the bot.
     gmail: bot.google === true,
-    calendar: bot.google === true
+    calendar: bot.google === true,
+    // Plane events are polled locally on this host when a Plane site is connected and Plane isn't disabled for this bot.
+    plane: bot.plane === true || (bot.plane !== false && bot.planeConnected === true)
   }
   return Object.keys(connected)
     .filter(isEventSource)
@@ -71,6 +76,8 @@ export function unheardEventTriggers<Rule extends EventRule>(
 
 const googleOff = (bot: BotConnectors) =>
   `Google is off for ${bot.name}; its owner can turn it on with \`orca google bot "${bot.name}" --on\``
+const planeOff = (bot: BotConnectors) =>
+  `Plane isn't connected for ${bot.name}; connect a self-hosted Plane site in Settings › Integrations or run \`orca plane connection add\``
 
 // "Slack", "Slack or GitHub", "Slack, GitHub or Linear".
 function connectorNames(
@@ -152,6 +159,11 @@ export function botEventTriggerRefusal(
     const events = [...new Set(google.map(({ source, event }) => `${source}.${event}`))]
     return `${googleOff(bot)}. Until then ${events.join(', ')} would never start it.`
   }
+  const plane = unheard.filter(({ source }) => isPlaneTrigger({ source }))
+  if (plane.length === unheard.length) {
+    const events = [...new Set(plane.map(({ source, event }) => `${source}.${event}`))]
+    return `${planeOff(bot)}. Until then ${events.join(', ')} would never start it.`
+  }
   const events = [
     ...new Set(
       unheard
@@ -182,6 +194,7 @@ export function wontFireNote(bot: BotConnectors, triggers: readonly EventRule[])
   const unheard = unheardEventTriggers({ ...bot, webhooks: bot.webhooks ?? true }, triggers)
   const connectors = unheard.filter(({ source }) => isConnectorSource(source))
   const google = unheard.filter(({ source }) => isGoogleTrigger({ source }))
+  const plane = unheard.filter(({ source }) => isPlaneTrigger({ source }))
   const reasons = [
     ...(connectors.length > 0
       ? [
@@ -194,6 +207,11 @@ export function wontFireNote(bot: BotConnectors, triggers: readonly EventRule[])
     ...(google.length > 0
       ? [
           `Google is off for ${bot.name} (${google.map(({ source, event }) => `${source}.${event}`).join(', ')})`
+        ]
+      : []),
+    ...(plane.length > 0
+      ? [
+          `Plane is not connected for ${bot.name} (${plane.map(({ source, event }) => `${source}.${event}`).join(', ')})`
         ]
       : []),
     ...(unheard.some(({ source }) => source === 'webhook')

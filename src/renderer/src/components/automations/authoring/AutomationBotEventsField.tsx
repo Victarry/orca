@@ -8,11 +8,13 @@ import {
   type AutomationEventTrigger
 } from '../../../../../shared/automation-event-triggers'
 import { isGoogleTrigger } from '../../../../../shared/automation-google-triggers'
+import { isPlaneTrigger } from '../../../../../shared/automation-plane-triggers'
 import { eventLabel } from '../../bots/bot-automation-when'
 import {
   googleTriggerPhrases,
   exceptPhrase,
   peoplePhrase,
+  planeTriggerPhrases,
   placesPhrase,
   projectPhrase,
   subjectPhrase
@@ -23,7 +25,8 @@ import { AUTOMATION_EDITOR_SECTION_LABEL_CLASS, Field } from '../automation-page
 export function eventTriggerLine(trigger: AutomationEventTrigger): string {
   const rule = isConnectorTrigger(trigger) ? trigger : null
   const webhook = isWebhookTrigger(trigger) ? trigger : null
-  const contains = rule?.textContains ?? webhook?.textContains
+  const plane = isPlaneTrigger(trigger) ? trigger : null
+  const contains = rule?.textContains ?? webhook?.textContains ?? plane?.textContains
   return [
     eventLabel(trigger),
     ...(rule
@@ -42,6 +45,7 @@ export function eventTriggerLine(trigger: AutomationEventTrigger): string {
           ]
         : []),
     ...(isGoogleTrigger(trigger) ? googleTriggerPhrases(trigger) : []),
+    ...(plane ? planeTriggerPhrases(plane) : []),
     ...(rule?.onOwnerMessage
       ? [translate('automations.botEvents.onOwnerMessage', 'on your messages')]
       : []),

@@ -206,17 +206,21 @@ export async function withPlaceRefs(
 }
 
 export const resultPlaceValue = (place: ResultPlace): string =>
-  'channel' in place ? place.channel : place.linearIssue
+  'channel' in place ? place.channel : 'planeIssue' in place ? place.planeIssue : place.linearIssue
 
 /**
- * The channel as a Slack place, the issue as a Linear subject, through the cloud. The field older
- * clients read keeps the id or key they take; new hosts post to `ref`.
+ * The channel as a Slack place, the issue as a Linear subject, through the cloud. Local Plane
+ * issues bypass Orca Cloud entirely. The field older clients read keeps the id or key they take;
+ * new hosts post to `ref`.
  */
 export async function resolvedResultPlace(
   resolve: ConnectorRefResolver,
   botId: string,
   place: ResultPlace
 ): Promise<ResultPlace> {
+  if ('planeIssue' in place) {
+    return { planeIssue: place.planeIssue.trim().toUpperCase() }
+  }
   const channel = 'channel' in place
   const value = resultPlaceValue(place)
   const found = channel
@@ -233,12 +237,20 @@ async function resultRef(
   next: ResultPlace,
   saved: AutomationBotResultsTo | undefined
 ): Promise<ResultPlace> {
+  if ('planeIssue' in next) {
+    const normalized = next.planeIssue.trim()
+    if (!normalized) {
+      throw new Error('Results go to a Plane issue by its key (e.g. VIC-301) or URL.')
+    }
+    return { planeIssue: normalized }
+  }
   const channel = 'channel' in next
   const value = resultPlaceValue(next)
   // An older client sends back only the id or key it shows, so the saved ref stays; a newer one, or
   // the refs pass, may send the ref with it.
   if (
     typeof saved === 'object' &&
+    !('planeIssue' in saved) &&
     'channel' in saved === channel &&
     resultPlaceValue(saved) === value
   ) {

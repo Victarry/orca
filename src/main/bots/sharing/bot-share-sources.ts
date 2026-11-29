@@ -4,6 +4,7 @@ import { readdir, readFile, realpath } from 'node:fs/promises'
 import { basename, relative, sep } from 'node:path'
 import { isConnectorTrigger } from '../../../shared/automation-event-triggers'
 import { isGoogleTrigger } from '../../../shared/automation-google-triggers'
+import { isPlaneTrigger } from '../../../shared/automation-plane-triggers'
 import type { Automation } from '../../../shared/automations/automation-definition'
 import {
   BOT_AVATAR_FILE,
@@ -115,7 +116,7 @@ function readAutomations(
       continue
     }
     for (const trigger of automation.on) {
-      if (!isConnectorTrigger(trigger) && !isGoogleTrigger(trigger)) {
+      if (!isConnectorTrigger(trigger) && !isGoogleTrigger(trigger) && !isPlaneTrigger(trigger)) {
         leftOut.push({ kind: 'automation', name: automation.name, why: 'webhook' })
         continue
       }
@@ -223,7 +224,8 @@ export function deriveConnectors(
     [botSlackApps(bot).length > 0, 'slack'],
     [botLinearWorkspaces(bot).length > 0, 'linear'],
     [bot.github !== null, 'github'],
-    [bot.google === true, 'google']
+    [bot.google === true, 'google'],
+    [bot.plane === true, 'plane']
   ]
   for (const [on, kind] of connected) {
     if (on) {
@@ -231,8 +233,10 @@ export function deriveConnectors(
     }
   }
   for (const { results } of [...parts.schedules, ...parts.eventSuggestions]) {
-    if (results === 'slack-channel' || results === 'linear-issue') {
-      kinds.add(results === 'slack-channel' ? 'slack' : 'linear')
+    if (results === 'slack-channel' || results === 'linear-issue' || results === 'plane-issue') {
+      kinds.add(
+        results === 'slack-channel' ? 'slack' : results === 'plane-issue' ? 'plane' : 'linear'
+      )
     }
   }
   for (const { source } of parts.eventSuggestions) {

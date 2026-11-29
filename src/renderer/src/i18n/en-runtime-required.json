@@ -2708,6 +2708,7 @@
         "ownerAccess": "From the bot's owner.",
         "paused": "Paused",
         "personWrote": "{{name}} wrote",
+        "plane": "Plane",
         "queued": "Queued",
         "replied": "{{actor}} replied",
         "reused": "Reused {{what}}",
@@ -2772,6 +2773,12 @@
             "mentioned": "Mention"
           },
           "other": "Event",
+          "plane": {
+            "assigned": "Assigned",
+            "comment": "Comment",
+            "issue_created": "Issue created",
+            "issue_moved": "Issue moved"
+          },
           "slack": {
             "mentioned": "Mention",
             "message": "Message",

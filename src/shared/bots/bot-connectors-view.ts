@@ -58,6 +58,11 @@ export const LINEAR_NO_KEY =
 // googleDefault: this computer's default as the host reads it: an account, none, or unreadable.
 // gh: absent when gh's sign-in couldn't be read (a timeout, a locked keyring), so it isn't called signed out.
 // server: this host's name when it is a headless Orca server; null on a computer with Orca's window.
+export type LocalPlaneSignIn = {
+  connected: boolean
+  sites: readonly { id: string; displayName: string; workspaceSlug: string; baseUrl: string }[]
+}
+
 export type LocalSignIns = {
   gh?: 'signed-in' | 'signed-out' | 'missing'
   server?: string | null
@@ -66,6 +71,7 @@ export type LocalSignIns = {
   google?: readonly GoogleAccountView[]
   googleApp?: boolean
   googleDefault?: GoogleDefaultRead
+  plane?: LocalPlaneSignIn
 }
 
 const OFFER_GOOGLE = '`orca bot connectors --offer google`'
@@ -148,10 +154,45 @@ export type CloudSource = { source: string; approveUrl?: string }
  * Each service's row, from the bot's links and what this computer is signed in to. `cloud`: Orca
  * Cloud's sources, when it answered; a local app record alone does not confirm an install.
  */
+const PLANE_NOT_CONNECTED =
+  'Connect a self-hosted Plane instance in Settings › Integrations, or run `orca plane connection add`.'
+
+function planeService(bot: Pick<Bot, 'plane'>, plane: LocalPlaneSignIn): BotConnectorService {
+  const allowed = bot.plane !== false
+  const signedIn = allowed && plane.connected
+  const gap = !allowed
+    ? 'Plane is turned off for this bot.'
+    : !plane.connected
+      ? PLANE_NOT_CONNECTED
+      : undefined
+  const detail =
+    plane.sites.length > 0
+      ? plane.sites
+          .map((site) => `${site.displayName} (${site.workspaceSlug} @ ${site.baseUrl})`)
+          .join('; ')
+      : undefined
+  return {
+    source: 'plane',
+    tool: 'orca plane',
+    actsAs: 'owner',
+    signedIn,
+    ...(gap ? { gap } : {}),
+    wakes: false,
+    ...(detail ? { detail } : {})
+  }
+}
+
 export function botConnectorServices(
   bot: Pick<
     Bot,
-    'slack' | 'slackApps' | 'linear' | 'linearWorkspaces' | 'github' | 'google' | 'googleAccounts'
+    | 'slack'
+    | 'slackApps'
+    | 'linear'
+    | 'linearWorkspaces'
+    | 'github'
+    | 'google'
+    | 'googleAccounts'
+    | 'plane'
   >,
   local: LocalSignIns,
   cloud?: readonly CloudSource[]
@@ -214,7 +255,8 @@ export function botConnectorServices(
             local.googleDefault ?? { email: null }
           )
         ]
-      : [])
+      : []),
+    ...(local.plane ? [planeService(bot, local.plane)] : [])
   ]
 }
 
@@ -232,7 +274,7 @@ function serviceLines(service: BotConnectorService, botName: string): string[] {
         ? (service.gap ?? '')
         : `${service.actsAs === 'bot' ? 'Not connected.' : 'Not signed in.'} ${service.gap ?? ''}`.trim()
   const wakes =
-    service.source === 'slack' || service.source === 'google'
+    service.source === 'slack' || service.source === 'google' || service.source === 'plane'
       ? null
       : service.wakes
         ? `  Connected: Orca wakes ${botName} on @mentions and watched events here.`

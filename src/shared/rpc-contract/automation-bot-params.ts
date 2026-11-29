@@ -28,7 +28,8 @@ export const AutomationBotTarget = lazyZodSchema(() => {
       z.literal('thread'),
       // An id or key, or a link or #name the host looks up; ref and label as the host saved them.
       z.object({ channel: requiredString('Missing channel'), ...ResultPlaceRef }),
-      z.object({ linearIssue: requiredString('Missing Linear issue'), ...ResultPlaceRef })
+      z.object({ linearIssue: requiredString('Missing Linear issue'), ...ResultPlaceRef }),
+      z.object({ planeIssue: requiredString('Missing Plane issue'), ...ResultPlaceRef })
     ])
   })
 })
@@ -105,6 +106,18 @@ export const AutomationEventTriggers = lazyZodSchema(() => {
             account: FilterText.optional(),
             calendar: FilterText.optional(),
             minutesBefore: z.number().int().nonnegative()
+          })
+          .strict(),
+        // Polled locally against self-hosted Plane; never sent to Orca Cloud.
+        z
+          .object({
+            id: FilterText,
+            source: z.literal('plane'),
+            event: z.enum(AUTOMATION_EVENT_KINDS.plane),
+            siteId: FilterText.optional(),
+            in: z.array(FilterText).optional(),
+            subject: FilterText.optional(),
+            textContains: FilterText.optional()
           })
           .strict(),
         // id '' and rev 0 ask the host to make the hook; the store checks paths and sizes.

@@ -7,9 +7,11 @@ import {
   connectorOfferBody,
   connectorOfferReply,
   googleOfferReply,
+  planeOfferReply,
   signInOfferReply,
   type ConnectorOffer
 } from '../../../../shared/bots/bot-connector-offer'
+import { listPlaneSites } from '../../../plane/plane-site-store'
 import { BotConnectorOffer } from '../../../../shared/rpc-contract/bots-look-around-params'
 import { hostGoogleBotState } from '../../../bots/bot-google-access'
 import { botOfSession } from '../../../bots/bot-session-tabs'
@@ -169,6 +171,14 @@ export const BOT_CONNECTOR_OFFER_METHOD = defineMethod({
       })
       // Google already on: its Connected card adds another account (googleBotAsk).
       kind = { googleAnotherAccount: google.allowed && google.host === 'connected' }
+    } else if (source === 'plane') {
+      answer = planeOfferReply(
+        {
+          connected: (await listPlaneSites().catch(() => [])).length > 0,
+          allowed: bot.plane !== false
+        },
+        { headless: noWindowAnswersGoogleCards(runtime), botName: bot.name }
+      )
     } else {
       answer = connectorOfferReply(bot, source, workspace)
     }

@@ -12,6 +12,7 @@ export type AutomationRowMark =
   | 'slack'
   | 'linear'
   | 'google'
+  | 'plane'
   | 'webhook'
   | 'schedule'
   | 'deadline'
@@ -25,6 +26,7 @@ const SOURCE_MARKS = {
   linear: 'linear',
   gmail: 'google',
   calendar: 'google',
+  plane: 'plane',
   webhook: 'webhook'
 } as const satisfies Record<AutomationEventSource, AutomationRowMark>
 

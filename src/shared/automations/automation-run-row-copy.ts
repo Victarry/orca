@@ -10,6 +10,7 @@ export const AUTOMATION_RUN_COPY = {
   webhook: 'Webhook',
   gmail: 'Gmail',
   calendar: 'Calendar',
+  plane: 'Plane',
   instructions: 'Instructions',
   event: 'Event',
   startError: 'Error',
@@ -103,6 +104,10 @@ export const AUTOMATION_RUN_COPY = {
   'what.linear.issue_moved': 'Issue moved',
   'what.gmail.new_email': 'New email',
   'what.calendar.starting_soon': 'Meeting starting soon',
+  'what.plane.issue_created': 'Issue created',
+  'what.plane.assigned': 'Assigned',
+  'what.plane.issue_moved': 'Issue moved',
+  'what.plane.comment': 'Comment',
   'what.other': 'Event'
 } as const
 

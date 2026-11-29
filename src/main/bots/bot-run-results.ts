@@ -42,6 +42,7 @@ import type { BotHomeOf } from '../../shared/bots/bot-home-of'
 import { automationHome } from './bot-conversation-acts-for'
 import { writeStructuredAgentSessionOrcaNote } from '../native-chat/agent-session-wire/structured-agent-session-orca-note'
 import { resultPlaceValue } from '../automations/bot-automation-place-refs'
+import { addPlaneIssueComment } from '../plane/plane-issue-mutations'
 import {
   botTurnStartFailureFlags,
   watchBotTurnEnds,
@@ -82,6 +83,11 @@ export type BotRunDeliveryDependencies = BotOwnerNoticeDeps &
     ): Promise<ConnectorResult<{ notices?: string[] }>> | null
     /** Whom the run's conversation acts for, so its Slack post counts as them (bot-turn-for.ts). */
     turnForOf(sessionId: string): Promise<ConnectorTurnFor>
+    /** Posts a run result directly to a local self-hosted Plane issue without Orca Cloud. */
+    postToPlane?(
+      issueKeyOrUrl: string,
+      body: string
+    ): Promise<{ ok: true } | { ok: false; error: string }>
   }
 
 export type BotRunResult = {
@@ -230,6 +236,13 @@ export async function deliverBotRunResult(
     }
   }
   const text = capAnswer(message, CONNECTOR_CLIENT_LIMITS.maxLastAssistantMessageBytes)
+  if ('planeIssue' in resultsTo) {
+    const posted = (await deps.postToPlane?.(resultsTo.planeIssue, text)) ?? {
+      ok: false as const,
+      error: COPY.postFailed
+    }
+    return posted.ok ? completed : { ...completed, error: posted.error || COPY.postFailed }
+  }
   const postId = result.run.id
   // The ref where the host saved one; the id or key where it saved only that.
   const place = resultPlaceValue(resultsTo)
@@ -316,6 +329,7 @@ export function runtimeBotRunResults(runtime: OrcaRuntimeService): BotRunResults
           replyInThread: resultNote.runtimeReplyInThread(runtime),
           // The host delivers the run's own result: no request to verify.
           turnForOf: (sessionId) => botTurnFor(runtime, sessionId, 'host'),
+          postToPlane: (issueKeyOrUrl, body) => addPlaneIssueComment(issueKeyOrUrl, body),
           ...runtimeBotOwnerNotice(runtime)
         },
         result

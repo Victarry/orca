@@ -155,7 +155,8 @@ export const storedAutomationSaved = {
       .union([
         z.string(),
         z.object({ channel: z.string(), ...resultPlace }),
-        z.object({ linearIssue: z.string(), ...resultPlace })
+        z.object({ linearIssue: z.string(), ...resultPlace }),
+        z.object({ planeIssue: z.string(), ...resultPlace })
       ])
       .optional()
   ),

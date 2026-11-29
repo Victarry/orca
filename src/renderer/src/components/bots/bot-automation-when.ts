@@ -24,6 +24,7 @@ function isConnectorTriggerFacts(trigger: BotAutomationTrigger): trigger is Conn
 type SlackTrigger = Extract<AutomationEventTrigger, { source: 'slack' }>
 type GitHubTrigger = Extract<AutomationEventTrigger, { source: 'github' }>
 type LinearTrigger = Extract<AutomationEventTrigger, { source: 'linear' }>
+type PlaneTrigger = Extract<AutomationEventTrigger, { source: 'plane' }>
 
 function slackLabel(event: SlackTrigger['event']): string {
   switch (event) {
@@ -102,6 +103,19 @@ function linearLabel(event: LinearTrigger['event']): string {
   }
 }
 
+function planeLabel(event: PlaneTrigger['event']): string {
+  switch (event) {
+    case 'issue_created':
+      return translate('bots.automations.on.planeIssueCreated', 'When a Plane issue is created')
+    case 'assigned':
+      return translate('bots.automations.on.planeAssigned', 'When assigned in Plane')
+    case 'issue_moved':
+      return translate('bots.automations.on.planeIssueMoved', 'When a Plane issue moves')
+    case 'comment':
+      return translate('bots.automations.on.planeComment', 'On a Plane comment')
+  }
+}
+
 export function eventLabel(trigger: AutomationEventKind): string {
   switch (trigger.source) {
     case 'slack':
@@ -110,6 +124,8 @@ export function eventLabel(trigger: AutomationEventKind): string {
       return githubLabel(trigger.event)
     case 'linear':
       return linearLabel(trigger.event)
+    case 'plane':
+      return planeLabel(trigger.event)
     case 'webhook':
       return translate('bots.automations.on.webhookCall', 'When its webhook is called')
     case 'gmail':

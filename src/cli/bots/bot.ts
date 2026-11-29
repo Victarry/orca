@@ -41,6 +41,7 @@ export type BotsListResult = {
   githubWorkflows?: boolean
   githubCiFinished?: boolean
   connectorStatus?: string
+  planeConnected?: boolean
   /** The host's name when it is a headless Orca server; null with a window; absent from an older host. */
   signInServer?: string | null
 }
@@ -55,6 +56,7 @@ export type HostBot = Bot &
     | 'githubEvents2'
     | 'githubWorkflows'
     | 'githubCiFinished'
+    | 'planeConnected'
   > & {
     threadReplies: boolean
   }
@@ -80,6 +82,7 @@ export async function findBot(
     githubWorkflows: result.githubWorkflows === true,
     githubCiFinished: result.githubCiFinished === true,
     cloudSignedOut: orcaCloudNeedsSignIn(result.connectorStatus),
+    ...(result.planeConnected !== undefined ? { planeConnected: result.planeConnected } : {}),
     ...(result.signInServer !== undefined ? { signInServer: result.signInServer } : {})
   }
 }

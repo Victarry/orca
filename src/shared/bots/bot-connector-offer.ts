@@ -17,14 +17,15 @@ import {
   type OrcaSignInServer
 } from './host-orca-sign-in'
 
-export const CONNECTOR_OFFER_SOURCES = ['slack', 'linear', 'github', 'google'] as const
+export const CONNECTOR_OFFER_SOURCES = ['slack', 'linear', 'github', 'google', 'plane'] as const
 export type ConnectorOfferSource = (typeof CONNECTOR_OFFER_SOURCES)[number]
-/** The sources whose card a bot's own links decide; Google's depends on this computer too. */
-export type LinkedOfferSource = Exclude<ConnectorOfferSource, 'google'>
+/** The sources whose card a bot's own links decide; Google and Plane depend on this computer's local config too. */
+export type LinkedOfferSource = Exclude<ConnectorOfferSource, 'google' | 'plane'>
 
 export const CONNECTOR_OFFER_NAMES: Record<ConnectorOfferSource, string> = {
   ...CONNECTOR_SOURCE_NAMES,
-  google: 'Google'
+  google: 'Google',
+  plane: 'Plane'
 }
 
 /** What `--offer` takes: the connectors, and webhooks, which are offered only as Sign in. */
@@ -74,7 +75,7 @@ export function connectorOfferText(
       : `${signInWhat(offer.source)} need Orca Cloud sign-in. Sign in to Orca Cloud on your computer, then tell ${botName}.`
   }
   const name = CONNECTOR_OFFER_NAMES[offer.source]
-  if (offer.addAccess && offer.source !== 'google') {
+  if (offer.addAccess && offer.source !== 'google' && offer.source !== 'plane') {
     return `${botName} asks to add ${addAccessWhat(offer.source)}. Add them from ${name} on ${botName}'s page in Orca on your computer.`
   }
   const what = offer.workspace ? `${name} (${offer.workspace})` : name
@@ -135,7 +136,11 @@ export function signInOfferReply(
   server?: OrcaSignInServer
 ): { offered: boolean; message: string } | null {
   const signedOut = orcaCloudNeedsSignIn(status)
-  if (source === 'google' || (source !== 'webhook' && !(signedOut && connected(bot, source)))) {
+  if (
+    source === 'google' ||
+    source === 'plane' ||
+    (source !== 'webhook' && !(signedOut && connected(bot, source)))
+  ) {
     return null
   }
   // Only a known link says signed in: no Orca Cloud at all is no proof of it.
@@ -200,4 +205,29 @@ export function googleOfferReply(
 ): { offered: boolean; message: string } {
   const ask = googleBotAsk(state, { ...context, from: 'offer' })
   return { offered: ask.kind === 'card', message: ask.message }
+}
+
+/** What `bot connectors --offer plane` answers: 100% local, never requires Orca Cloud. */
+export function planeOfferReply(
+  state: { connected: boolean; allowed: boolean },
+  context: { headless: boolean; botName: string }
+): { offered: boolean; message: string } {
+  if (state.connected && state.allowed) {
+    return {
+      offered: false,
+      message:
+        'Plane is already connected on this computer; no card was shown. Use `orca plane` directly.'
+    }
+  }
+  if (context.headless) {
+    return {
+      offered: false,
+      message:
+        'Plane is not connected on this server. Connect it with `orca plane connection add --url <baseUrl> --workspace <slug> --api-key <key>`.'
+    }
+  }
+  return {
+    offered: true,
+    message: `Your owner now sees a local Connect card for Plane in this chat to configure ${context.botName}'s self-hosted Plane instance. Before using it, check with \`orca bot connectors\`.`
+  }
 }
