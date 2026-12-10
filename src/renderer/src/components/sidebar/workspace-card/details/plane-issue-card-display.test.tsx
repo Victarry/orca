@@ -105,6 +105,7 @@ function runSecondaryDetails(overrides: Partial<WorktreeCardSecondaryDetailsInpu
     linkedAzureDevOpsPR: null,
     linkedGiteaPR: null,
     newCardStyle: true,
+    newCardStyleV2: false,
     compactCards: false,
     cardDetails: getWorktreeCardDetails([...cardProps], {
       compactWorktreeCards: false,
@@ -148,6 +149,7 @@ function makeCardController(options: {
     repo: undefined,
     cardProps,
     newCardStyle: true,
+    newCardStyleV2: false,
     compactCards: false,
     compactLine: false,
     isFolder: false,
@@ -178,6 +180,7 @@ function makeCardController(options: {
     metaCliProvenance: null,
     metaBot: null,
     workspacePorts: [],
+    inlineAgentRows: [],
     hasPorts: false,
     hasDetails: true,
     reviewInStatusLane: true,
@@ -212,7 +215,7 @@ describe('independent Plane issues card display toggle', () => {
       'Plane issue'
     )
     expect(
-      getWorktreeCardDisplayOptions(false).find((option) => option.id === 'plane-issue')?.label
+      getWorktreeCardDisplayOptions('branch').find((option) => option.id === 'plane-issue')?.label
     ).toBe('Plane issues')
   })
 

@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createLocalBuildVersion } from '../config/scripts/desktop-distribution/macos/build-mac-local.mjs'
+import { buildMenuBarApp } from '../config/scripts/native-build/macos/build-menu-bar-macos.mjs'
 import {
   formatElapsedSeconds,
   inspectStagedBundle,
@@ -28,7 +29,6 @@ export const QUICK_REGRESSION_TESTS = [
   'src/main/updater/local-build-auto-update-policy.test.ts',
   'src/main/startup/profile-startup/personal-dev-user-data.test.ts',
   'src/main/bots/bot-home.test.ts',
-  'src/main/bots/bot-preamble.test.ts',
   'src/cli/runtime/profile/metadata.test.ts',
   'tests/tools/personal-build-mac.test.mjs',
   'src/shared/plane/plane-issue-url.test.ts',
@@ -37,7 +37,10 @@ export const QUICK_REGRESSION_TESTS = [
   'src/cli/plane/plane.test.ts',
   'src/shared/worktree/row-display/card-properties.test.ts',
   'src/main/persistence/loading-store/profile-loading/normalize-loaded-ui-state.test.ts',
-  'src/renderer/src/components/sidebar/workspace-card/details/plane-issue-card-display.test.tsx'
+  'src/renderer/src/components/sidebar/workspace-card/details/plane-issue-card-display.test.tsx',
+  'src/shared/sidebar-sections/sidebar-session-sections.test.ts',
+  'src/renderer/src/store/slices/sidebar-sections/create-sidebar-sections-slice.test.ts',
+  'src/renderer/src/components/sidebar/sections/sidebar-session-sections.test.tsx'
 ]
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -84,6 +87,7 @@ export function resolveChannelConfig(channel, arch = process.arch === 'x64' ? 'x
       productName: 'Orca Plane Dev',
       userDataDirName: 'orca-plane-dev',
       computerUseBundleId: 'com.stablyai.orca.plane-dev.computer-use',
+      menuBarBundleId: 'com.stablyai.orca.plane-dev.menu-bar',
       distAppRelativePath: `${macOutDir}/Orca Plane Dev.app`,
       distDmgRelativePath: `dist/orca-plane-dev-macos-${arch}.dmg`,
       installAppPath: join(APPLICATIONS_DIR, 'Orca Plane Dev.app'),
@@ -98,6 +102,7 @@ export function resolveChannelConfig(channel, arch = process.arch === 'x64' ? 'x
       productName: 'Orca',
       userDataDirName: 'orca',
       computerUseBundleId: 'com.stablyai.orca.computer-use',
+      menuBarBundleId: 'com.stablyai.orca.menu-bar',
       distAppRelativePath: `${macOutDir}/Orca.app`,
       distDmgRelativePath: `dist/orca-macos-${arch}.dmg`,
       installAppPath: join(APPLICATIONS_DIR, 'Orca.app'),
@@ -366,7 +371,7 @@ export function buildPersonalMacPlan({
       ? []
       : [`Run quick regression tests (${QUICK_REGRESSION_TESTS.length} files)`]),
     'Build desktop assets (pnpm run build:desktop)',
-    `Build single-arch macOS native helpers (bundleId=${channelConfig.appId}, computerUse=${channelConfig.computerUseBundleId})`,
+    `Build single-arch macOS native helpers (bundleId=${channelConfig.appId}, computerUse=${channelConfig.computerUseBundleId}, menuBar=${channelConfig.menuBarBundleId})`,
     'Ensure Electron native runtime (pnpm run ensure:electron-runtime)',
     `Package macOS ${targetArch} bundle & DMG via electron-builder (appId=${channelConfig.appId}, productName="${channelConfig.productName}", version=${buildIdentity.version})`,
     identityInfo.mode === 'certificate'
@@ -482,6 +487,13 @@ export function buildMacNativeHelperArgs(channelConfig) {
   ]
 }
 
+export function buildMacMenuBarOptions(channelConfig) {
+  return {
+    singleArch: true,
+    bundleId: channelConfig.menuBarBundleId
+  }
+}
+
 export function main(argv = process.argv.slice(2), env = process.env) {
   const startedAt = performance.now()
   const options = parsePersonalBuildArgs(argv, env)
@@ -562,6 +574,7 @@ export function main(argv = process.argv.slice(2), env = process.env) {
   for (const helperArgs of buildMacNativeHelperArgs(channelConfig)) {
     runChecked(process.execPath, helperArgs, { cwd: REPO_ROOT, env: buildEnv })
   }
+  buildMenuBarApp(buildMacMenuBarOptions(channelConfig))
   runChecked('pnpm', ['run', 'ensure:electron-runtime'], { cwd: REPO_ROOT, env: buildEnv })
   const packStartedAt = performance.now()
   runChecked(

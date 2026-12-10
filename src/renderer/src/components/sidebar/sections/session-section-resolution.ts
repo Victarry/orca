@@ -11,6 +11,7 @@ import {
 } from '@/store/workspaces/catalog/workspace-record-fields'
 import { getIndexedWorktreeMap } from '@/store/slices/worktrees/listing/worktree-catalog-index'
 import { getIndexedRepoMap } from '@/store/repos/repository-catalog-index'
+import { ownWorkspaceValues } from '@/lib/workspace/ownership/own-workspace-entries'
 import {
   getWorktreeExecutionHostId,
   isLocalExecutionHost,
@@ -68,7 +69,7 @@ export type SessionOriginPresentation = {
 }
 
 function findTerminalTabById(state: AppState, tabId: string): TerminalTab | null {
-  for (const tabs of Object.values(state.tabsByWorktree)) {
+  for (const tabs of ownWorkspaceValues(state.tabsByWorktree)) {
     for (const tab of tabs) {
       if (tab.id === tabId) {
         return tab

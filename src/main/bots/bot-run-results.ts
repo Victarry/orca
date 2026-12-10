@@ -12,7 +12,7 @@ import {
   type ConnectorTurnFor
 } from '../../shared/connectors/connector-cloud-contract'
 import { botTurnFor } from './bot-turn-for'
-import { noteNotices, runSender } from './bot-run-result-helpers'
+import { noteNotices, runSender } from './bot-run-result-delivery'
 import { capAnswer } from '../connector-cloud/connector-snapshot'
 import type { ConnectorResult } from '../connector-cloud/connector-cloud-request'
 import type { ConnectorBotPostBody } from '../connector-cloud/connector-replies'

@@ -6,6 +6,7 @@ import { signMacApp } from '../../config/scripts/desktop-distribution/macos/sign
 import {
   assertAppNotRunning,
   assertProdRollbackReady,
+  buildMacMenuBarOptions,
   buildMacNativeHelperArgs,
   buildPersonalMacPlan,
   DEFAULT_SIGN_IDENTITY,
@@ -174,6 +175,7 @@ describe('resolveChannelConfig', () => {
       productName: 'Orca Plane Dev',
       userDataDirName: 'orca-plane-dev',
       computerUseBundleId: 'com.stablyai.orca.plane-dev.computer-use',
+      menuBarBundleId: 'com.stablyai.orca.plane-dev.menu-bar',
       distAppRelativePath: 'dist/mac-arm64/Orca Plane Dev.app',
       distDmgRelativePath: 'dist/orca-plane-dev-macos-arm64.dmg',
       installAppPath: '/Applications/Orca Plane Dev.app',
@@ -189,6 +191,7 @@ describe('resolveChannelConfig', () => {
       productName: 'Orca',
       userDataDirName: 'orca',
       computerUseBundleId: 'com.stablyai.orca.computer-use',
+      menuBarBundleId: 'com.stablyai.orca.menu-bar',
       distAppRelativePath: 'dist/mac-arm64/Orca.app',
       distDmgRelativePath: 'dist/orca-macos-arm64.dmg',
       installAppPath: '/Applications/Orca.app',
@@ -317,27 +320,44 @@ describe('running process safety checks and rollback preconditions', () => {
 describe('validateStagedBundleMetadata', () => {
   const devChannel = resolveChannelConfig('dev', 'arm64')
   const prodChannel = resolveChannelConfig('prod', 'arm64')
+  const stagedMeta = (overrides) => ({
+    distAppPath: '/repo/dist/mac-arm64/Orca.app',
+    channelConfig: prodChannel,
+    targetArch: 'arm64',
+    expectedCommit: '1030127da284',
+    appExists: true,
+    infoPlist: {
+      CFBundleIdentifier: 'com.stablyai.orca',
+      CFBundleShortVersionString: '1.4.273-local.1795938650468.1030127da284'
+    },
+    compatibilityMetadata: {
+      platform: 'darwin',
+      architecture: 'arm64',
+      commit: '1030127da284',
+      version: '1.4.273-local.1795938650468.1030127da284'
+    },
+    ...overrides
+  })
 
   it('accepts valid staged dev and prod bundles matching channel, arch, and HEAD commit', () => {
     expect(
-      validateStagedBundleMetadata({
-        distAppPath: '/repo/dist/mac-arm64/Orca Plane Dev.app',
-        channelConfig: devChannel,
-        targetArch: 'arm64',
-        expectedCommit: '1030127da284',
-        appExists: true,
-        infoPlist: {
-          CFBundleIdentifier: 'com.stablyai.orca.plane-dev',
-          CFBundleShortVersionString: '1.4.273-local.1795938650468.1030127da284'
-        },
-        compatibilityMetadata: {
-          appId: 'com.stablyai.orca.plane-dev',
-          platform: 'darwin',
-          architecture: 'arm64',
-          commit: '1030127da284',
-          version: '1.4.273-local.1795938650468.1030127da284'
-        }
-      })
+      validateStagedBundleMetadata(
+        stagedMeta({
+          distAppPath: '/repo/dist/mac-arm64/Orca Plane Dev.app',
+          channelConfig: devChannel,
+          infoPlist: {
+            CFBundleIdentifier: 'com.stablyai.orca.plane-dev',
+            CFBundleShortVersionString: '1.4.273-local.1795938650468.1030127da284'
+          },
+          compatibilityMetadata: {
+            appId: 'com.stablyai.orca.plane-dev',
+            platform: 'darwin',
+            architecture: 'arm64',
+            commit: '1030127da284',
+            version: '1.4.273-local.1795938650468.1030127da284'
+          }
+        })
+      )
     ).toEqual({
       bundleId: 'com.stablyai.orca.plane-dev',
       version: '1.4.273-local.1795938650468.1030127da284',
@@ -346,25 +366,7 @@ describe('validateStagedBundleMetadata', () => {
     })
 
     // Prod builds omit appId from orca-local-build.json while Info.plist carries com.stablyai.orca.
-    expect(
-      validateStagedBundleMetadata({
-        distAppPath: '/repo/dist/mac-arm64/Orca.app',
-        channelConfig: prodChannel,
-        targetArch: 'arm64',
-        expectedCommit: '1030127da284',
-        appExists: true,
-        infoPlist: {
-          CFBundleIdentifier: 'com.stablyai.orca',
-          CFBundleShortVersionString: '1.4.273-local.1795938650468.1030127da284'
-        },
-        compatibilityMetadata: {
-          platform: 'darwin',
-          architecture: 'arm64',
-          commit: '1030127da284',
-          version: '1.4.273-local.1795938650468.1030127da284'
-        }
-      })
-    ).toEqual({
+    expect(validateStagedBundleMetadata(stagedMeta({}))).toEqual({
       bundleId: 'com.stablyai.orca',
       version: '1.4.273-local.1795938650468.1030127da284',
       commit: '1030127da284',
@@ -374,96 +376,66 @@ describe('validateStagedBundleMetadata', () => {
 
   it('rejects missing bundles, channel/Bundle ID mismatches, missing metadata, and stale commits', () => {
     expect(() =>
-      validateStagedBundleMetadata({
-        distAppPath: '/repo/dist/mac-arm64/Orca.app',
-        channelConfig: prodChannel,
-        targetArch: 'arm64',
-        expectedCommit: '1030127da284',
-        appExists: false,
-        infoPlist: null,
-        compatibilityMetadata: null
-      })
+      validateStagedBundleMetadata(
+        stagedMeta({ appExists: false, infoPlist: null, compatibilityMetadata: null })
+      )
     ).toThrow(/Staged bundle not found/)
 
     expect(() =>
-      validateStagedBundleMetadata({
-        distAppPath: '/repo/dist/mac-arm64/Orca.app',
-        channelConfig: prodChannel,
-        targetArch: 'arm64',
-        expectedCommit: '1030127da284',
-        appExists: true,
-        infoPlist: { CFBundleIdentifier: 'com.stablyai.orca.plane-dev' },
-        compatibilityMetadata: {
-          appId: 'com.stablyai.orca.plane-dev',
-          platform: 'darwin',
-          architecture: 'arm64',
-          commit: '1030127da284'
-        }
-      })
+      validateStagedBundleMetadata(
+        stagedMeta({
+          infoPlist: { CFBundleIdentifier: 'com.stablyai.orca.plane-dev' },
+          compatibilityMetadata: {
+            appId: 'com.stablyai.orca.plane-dev',
+            platform: 'darwin',
+            architecture: 'arm64',
+            commit: '1030127da284'
+          }
+        })
+      )
     ).toThrow(/Bundle ID mismatch for --channel prod/)
 
     expect(() =>
-      validateStagedBundleMetadata({
-        distAppPath: '/repo/dist/mac-arm64/Orca Plane Dev.app',
-        channelConfig: devChannel,
-        targetArch: 'arm64',
-        expectedCommit: '1030127da284',
-        appExists: true,
-        infoPlist: { CFBundleIdentifier: 'com.stablyai.orca.plane-dev' },
-        compatibilityMetadata: {
-          platform: 'darwin',
-          architecture: 'arm64',
-          commit: '1030127da284'
-        }
-      })
+      validateStagedBundleMetadata(
+        stagedMeta({
+          distAppPath: '/repo/dist/mac-arm64/Orca Plane Dev.app',
+          channelConfig: devChannel,
+          infoPlist: { CFBundleIdentifier: 'com.stablyai.orca.plane-dev' },
+          compatibilityMetadata: {
+            platform: 'darwin',
+            architecture: 'arm64',
+            commit: '1030127da284'
+          }
+        })
+      )
     ).toThrow(/metadata channel mismatch for dev/)
 
     expect(() =>
-      validateStagedBundleMetadata({
-        distAppPath: '/repo/dist/mac-arm64/Orca.app',
-        channelConfig: prodChannel,
-        targetArch: 'arm64',
-        expectedCommit: '1030127da284',
-        appExists: true,
-        infoPlist: { CFBundleIdentifier: 'com.stablyai.orca' },
-        compatibilityMetadata: null,
-        compatibilityError: 'file not found'
-      })
+      validateStagedBundleMetadata(
+        stagedMeta({ compatibilityMetadata: null, compatibilityError: 'file not found' })
+      )
     ).toThrow(/orca-local-build\.json/)
 
+    const staleMeta = {
+      platform: 'darwin',
+      architecture: 'arm64',
+      commit: 'oldcommit456',
+      version: '1.4.273-local.1795938650468.oldcommit456'
+    }
     expect(() =>
-      validateStagedBundleMetadata({
-        distAppPath: '/repo/dist/mac-arm64/Orca.app',
-        channelConfig: prodChannel,
-        targetArch: 'arm64',
-        expectedCommit: 'newcommit123',
-        appExists: true,
-        infoPlist: { CFBundleIdentifier: 'com.stablyai.orca' },
-        compatibilityMetadata: {
-          platform: 'darwin',
-          architecture: 'arm64',
-          commit: 'oldcommit456',
-          version: '1.4.273-local.1795938650468.oldcommit456'
-        }
-      })
+      validateStagedBundleMetadata(
+        stagedMeta({ expectedCommit: 'newcommit123', compatibilityMetadata: staleMeta })
+      )
     ).toThrow(/commit mismatch.*--allow-commit-mismatch/)
 
     expect(
-      validateStagedBundleMetadata({
-        distAppPath: '/repo/dist/mac-arm64/Orca.app',
-        channelConfig: prodChannel,
-        targetArch: 'arm64',
-        expectedCommit: 'newcommit123',
-        allowCommitMismatch: true,
-        appExists: true,
-        infoPlist: { CFBundleIdentifier: 'com.stablyai.orca' },
-        compatibilityMetadata: {
-          platform: 'darwin',
-          architecture: 'arm64',
-          commit: 'oldcommit456',
-          version: '1.4.273-local.1795938650468.oldcommit456'
-        }
-      })
+      validateStagedBundleMetadata(
+        stagedMeta({
+          expectedCommit: 'newcommit123',
+          allowCommitMismatch: true,
+          compatibilityMetadata: staleMeta
+        })
+      )
     ).toMatchObject({
       bundleId: 'com.stablyai.orca',
       commit: 'oldcommit456',
@@ -546,8 +518,10 @@ describe('buildPersonalMacPlan', () => {
     expect(devInstallOnlyPlan.steps.join('\n')).toContain('--allow-commit-mismatch')
   })
 
-  it('builds all required single-arch macOS native helpers including orca-socket-owner', () => {
-    const devHelpers = buildMacNativeHelperArgs(resolveChannelConfig('dev', 'arm64'))
+  it('builds all required single-arch macOS native helpers including orca-socket-owner and Orca Menu Bar.app', () => {
+    const devChannel = resolveChannelConfig('dev', 'arm64')
+    const prodChannel = resolveChannelConfig('prod', 'arm64')
+    const devHelpers = buildMacNativeHelperArgs(devChannel)
     const scripts = devHelpers.map((args) => args[0])
     expect(scripts).toEqual([
       'config/scripts/native-build/macos/build-computer-macos.mjs',
@@ -559,12 +533,23 @@ describe('buildPersonalMacPlan', () => {
     for (const helperScript of scripts) {
       expect(existsSync(resolve(REPO_ROOT, helperScript))).toBe(true)
     }
+    expect(
+      existsSync(resolve(REPO_ROOT, 'config/scripts/native-build/macos/build-menu-bar-macos.mjs'))
+    ).toBe(true)
     expect(devHelpers[2]).toEqual([
       'config/scripts/native-build/macos/build-notification-status-macos.mjs',
       '--single-arch',
       '--bundle-id',
       'com.stablyai.orca.plane-dev'
     ])
+    expect(buildMacMenuBarOptions(devChannel)).toEqual({
+      singleArch: true,
+      bundleId: 'com.stablyai.orca.plane-dev.menu-bar'
+    })
+    expect(buildMacMenuBarOptions(prodChannel)).toEqual({
+      singleArch: true,
+      bundleId: 'com.stablyai.orca.menu-bar'
+    })
   })
 })
 

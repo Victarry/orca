@@ -212,6 +212,7 @@ describe('Plane local triggers, cloud exclusion, and result writeback', () => {
     const deps: BotRunDeliveryDependencies = {
       sendToChat: vi.fn(),
       noteToChat: vi.fn(),
+      homeOf: vi.fn(),
       postAsBot: vi.fn(),
       cloudSignedOut: () => true,
       noteToRun: vi.fn(),

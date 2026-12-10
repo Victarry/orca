@@ -1,4 +1,4 @@
-import { defineMethod } from '../../../core'
+import { defineMethod, notShared } from '../../../core'
 import {
   PlaneConnect,
   PlaneCreateIssue,
@@ -14,7 +14,7 @@ import {
 export const PLANE_METHODS = [
   defineMethod({
     name: 'plane.connect',
-    permission: 'accounts-admin',
+    ...notShared('accounts-admin'),
     params: PlaneConnect,
     handler: async (params, { runtime }) =>
       runtime.planeConnect({
@@ -26,79 +26,79 @@ export const PLANE_METHODS = [
   }),
   defineMethod({
     name: 'plane.disconnect',
-    permission: 'accounts-admin',
+    ...notShared('accounts-admin'),
     params: PlaneSiteSelection,
     handler: async (params, { runtime }) => runtime.planeDisconnect(params?.siteId)
   }),
   defineMethod({
     name: 'plane.selectSite',
-    permission: 'accounts-admin',
+    ...notShared('accounts-admin'),
     params: PlaneSelectSite,
     handler: async (params, { runtime }) => runtime.planeSelectSite(params.siteId.trim())
   }),
   defineMethod({
     name: 'plane.status',
-    permission: 'workspace',
+    ...notShared('workspace'),
     params: null,
     handler: async (_params, { runtime }) => runtime.planeStatus()
   }),
   defineMethod({
     name: 'plane.testConnection',
-    permission: 'workspace',
+    ...notShared('workspace'),
     params: PlaneSiteSelection,
     handler: async (params, { runtime }) => runtime.planeTestConnection(params?.siteId)
   }),
   defineMethod({
     name: 'plane.listProjects',
-    permission: 'workspace',
+    ...notShared('workspace'),
     params: PlaneSiteSelection,
     handler: async (params, { runtime, signal }) =>
       runtime.planeListProjects(params?.siteId, params?.strict, signal)
   }),
   defineMethod({
     name: 'plane.listStates',
-    permission: 'workspace',
+    ...notShared('workspace'),
     params: PlaneProjectMetadata,
     handler: async (params, { runtime, signal }) =>
       runtime.planeListStates(params.projectIdOrKey.trim(), params.siteId, params.strict, signal)
   }),
   defineMethod({
     name: 'plane.listLabels',
-    permission: 'workspace',
+    ...notShared('workspace'),
     params: PlaneProjectMetadata,
     handler: async (params, { runtime, signal }) =>
       runtime.planeListLabels(params.projectIdOrKey.trim(), params.siteId, params.strict, signal)
   }),
   defineMethod({
     name: 'plane.listMembers',
-    permission: 'workspace',
+    ...notShared('workspace'),
     params: PlaneProjectMetadata,
     handler: async (params, { runtime, signal }) =>
       runtime.planeListMembers(params.projectIdOrKey.trim(), params.siteId, params.strict, signal)
   }),
   defineMethod({
     name: 'plane.listIssues',
-    permission: 'workspace',
+    ...notShared('workspace'),
     params: PlaneListIssues,
     handler: async (params, { runtime, signal }) => runtime.planeListIssues(params, signal)
   }),
   defineMethod({
     name: 'plane.getIssue',
-    permission: 'workspace',
+    ...notShared('workspace'),
     params: PlaneIssueRef,
     handler: async (params, { runtime, signal }) =>
       runtime.planeGetIssue(params.keyOrUrl.trim(), params.siteId, params.strict, signal)
   }),
   defineMethod({
     name: 'plane.issueComments',
-    permission: 'workspace',
+    ...notShared('workspace'),
     params: PlaneIssueRef,
     handler: async (params, { runtime, signal }) =>
       runtime.planeIssueComments(params.keyOrUrl.trim(), params.siteId, params.strict, signal)
   }),
   defineMethod({
     name: 'plane.createIssue',
-    permission: 'workspace',
+    ...notShared('workspace'),
     params: PlaneCreateIssue,
     handler: async (params, { runtime }) =>
       runtime.planeCreateIssue({
@@ -113,14 +113,14 @@ export const PLANE_METHODS = [
   }),
   defineMethod({
     name: 'plane.updateIssue',
-    permission: 'workspace',
+    ...notShared('workspace'),
     params: PlaneIssueUpdate,
     handler: async (params, { runtime }) =>
       runtime.planeUpdateIssue(params.keyOrUrl.trim(), params.updates, params.siteId)
   }),
   defineMethod({
     name: 'plane.addIssueComment',
-    permission: 'workspace',
+    ...notShared('workspace'),
     params: PlaneIssueComment,
     handler: async (params, { runtime }) =>
       runtime.planeAddIssueComment(params.keyOrUrl.trim(), params.body.trim(), params.siteId)
