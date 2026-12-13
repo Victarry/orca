@@ -12,6 +12,7 @@ import {
   inspectStagedBundle,
   mergeEnv,
   printPlan,
+  removeAppPathRobustly,
   runChecked,
   signAdHocOuterApp,
   swapBundleAtomically,
@@ -20,7 +21,7 @@ import {
   verifyStagedBundleReady
 } from './personal-build-mac-staged.mjs'
 
-export { validateStagedBundleMetadata }
+export { removeAppPathRobustly, swapBundleAtomically, validateStagedBundleMetadata }
 
 export const DEFAULT_SIGN_IDENTITY = 'Orca Personal Local Sign'
 export const APPLICATIONS_DIR = '/Applications'
@@ -31,6 +32,7 @@ export const QUICK_REGRESSION_TESTS = [
   'src/main/bots/bot-home.test.ts',
   'src/cli/runtime/profile/metadata.test.ts',
   'tests/tools/personal-build-mac.test.mjs',
+  'tests/tools/personal-build-mac-signing.test.mjs',
   'src/shared/plane/plane-issue-url.test.ts',
   'src/main/plane/plane-api-client.test.ts',
   'src/main/plane/plane-trigger-checker.test.ts',

@@ -1,8 +1,6 @@
 import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { signMacApp } from '../../config/scripts/desktop-distribution/macos/sign-mac-app.mjs'
 import {
   assertAppNotRunning,
   assertProdRollbackReady,
@@ -15,47 +13,14 @@ import {
   parseCodesigningIdentities,
   parsePersonalBuildArgs,
   QUICK_REGRESSION_TESTS,
+  removeAppPathRobustly,
   resolveChannelConfig,
   resolveSigningIdentity,
+  swapBundleAtomically,
   validateStagedBundleMetadata
 } from '../../scripts/personal-build-mac.mjs'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
-const cjsRequire = createRequire(import.meta.url)
-
-function loadElectronBuilderConfigWithEnv(overrides) {
-  const configPath = resolve(REPO_ROOT, 'config/electron-builder.config.cjs')
-  const keys = [
-    'CSC_NAME',
-    'ORCA_MAC_RELEASE',
-    'ORCA_MAC_HOURLY',
-    'ORCA_MAC_DAILY',
-    'ORCA_MAC_ADHOC',
-    'ORCA_PERSONAL_DEV'
-  ]
-  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
-  try {
-    for (const key of keys) {
-      delete process.env[key]
-    }
-    for (const [key, value] of Object.entries(overrides)) {
-      if (value !== undefined) {
-        process.env[key] = value
-      }
-    }
-    delete cjsRequire.cache[configPath]
-    return cjsRequire(configPath)
-  } finally {
-    delete cjsRequire.cache[configPath]
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) {
-        delete process.env[key]
-      } else {
-        process.env[key] = value
-      }
-    }
-  }
-}
 
 describe('parsePersonalBuildArgs', () => {
   it('defaults safely to dev channel without installing', () => {
@@ -288,28 +253,19 @@ describe('running process safety checks and rollback preconditions', () => {
   })
 
   it('enforces backup presence and stopped Orca.app before prod rollback', () => {
+    const base = {
+      installAppPath: '/Applications/Orca.app',
+      backupAppPath: '/Applications/Orca.prev.app'
+    }
+    expect(() => assertProdRollbackReady({ ...base, backupExists: false, psOutput: '' })).toThrow(
+      /backup bundle not found/
+    )
+    expect(() => assertProdRollbackReady({ ...base, backupExists: true, psOutput })).toThrow(
+      /currently running/
+    )
     expect(() =>
       assertProdRollbackReady({
-        installAppPath: '/Applications/Orca.app',
-        backupAppPath: '/Applications/Orca.prev.app',
-        backupExists: false,
-        psOutput: ''
-      })
-    ).toThrow(/backup bundle not found/)
-
-    expect(() =>
-      assertProdRollbackReady({
-        installAppPath: '/Applications/Orca.app',
-        backupAppPath: '/Applications/Orca.prev.app',
-        backupExists: true,
-        psOutput
-      })
-    ).toThrow(/currently running/)
-
-    expect(() =>
-      assertProdRollbackReady({
-        installAppPath: '/Applications/Orca.app',
-        backupAppPath: '/Applications/Orca.prev.app',
+        ...base,
         backupExists: true,
         psOutput: '79440 /Applications/Orca Plane Dev.app/Contents/MacOS/Orca Plane Dev\n'
       })
@@ -449,32 +405,35 @@ describe('buildPersonalMacPlan', () => {
     commit: '1c530687226e',
     version: '1.4.273-local.1700000000000.1c530687226e'
   }
-
-  it('sets ORCA_PERSONAL_DEV=1 for dev builds and supports build-only staging for prod', () => {
-    const devPlan = buildPersonalMacPlan({
-      options: parsePersonalBuildArgs(['--channel', 'dev', '--install'], {}),
-      channelConfig: resolveChannelConfig('dev', 'arm64'),
-      identityInfo: resolveSigningIdentity({ explicitIdentity: '-', securityOutput: '' }),
+  const planFor = (argv, channel, identityInfo = null) =>
+    buildPersonalMacPlan({
+      options: parsePersonalBuildArgs(argv, {}),
+      channelConfig: resolveChannelConfig(channel, 'arm64'),
+      identityInfo,
       buildIdentity,
       targetArch: 'arm64',
       repoRoot: '/repo'
     })
+
+  it('sets ORCA_PERSONAL_DEV=1 for dev builds and supports build-only staging for prod', () => {
+    const devPlan = planFor(
+      ['--channel', 'dev', '--install'],
+      'dev',
+      resolveSigningIdentity({ explicitIdentity: '-', securityOutput: '' })
+    )
     expect(devPlan.builderEnv.ORCA_PERSONAL_DEV).toBe('1')
     expect(devPlan.builderEnv.CSC_IDENTITY_AUTO_DISCOVERY).toBe('false')
     expect(devPlan.installAppPath).toBe('/Applications/Orca Plane Dev.app')
     expect(devPlan.backupAppPath).toBeNull()
 
-    const prodBuildOnlyPlan = buildPersonalMacPlan({
-      options: parsePersonalBuildArgs(['--channel', 'prod'], {}),
-      channelConfig: resolveChannelConfig('prod', 'arm64'),
-      identityInfo: resolveSigningIdentity({
+    const prodBuildOnlyPlan = planFor(
+      ['--channel', 'prod'],
+      'prod',
+      resolveSigningIdentity({
         explicitIdentity: DEFAULT_SIGN_IDENTITY,
         securityOutput: `  1) 0123456789ABCDEF0123456789ABCDEF01234567 "${DEFAULT_SIGN_IDENTITY}"\n`
-      }),
-      buildIdentity,
-      targetArch: 'arm64',
-      repoRoot: '/repo'
-    })
+      })
+    )
     expect(prodBuildOnlyPlan.mode).toBe('build-only')
     expect(prodBuildOnlyPlan.builderEnv.ORCA_PERSONAL_DEV).toBeNull()
     expect(prodBuildOnlyPlan.builderEnv.CSC_NAME).toBe(DEFAULT_SIGN_IDENTITY)
@@ -483,14 +442,10 @@ describe('buildPersonalMacPlan', () => {
   })
 
   it('plans decoupled --install-only steps for dev and prod without build/test stages', () => {
-    const prodInstallOnlyPlan = buildPersonalMacPlan({
-      options: parsePersonalBuildArgs(['--channel', 'prod', '--install-only', '--dry-run'], {}),
-      channelConfig: resolveChannelConfig('prod', 'arm64'),
-      identityInfo: null,
-      buildIdentity,
-      targetArch: 'arm64',
-      repoRoot: '/repo'
-    })
+    const prodInstallOnlyPlan = planFor(
+      ['--channel', 'prod', '--install-only', '--dry-run'],
+      'prod'
+    )
     expect(prodInstallOnlyPlan.mode).toBe('install-only')
     expect(prodInstallOnlyPlan.installAppPath).toBe('/Applications/Orca.app')
     expect(prodInstallOnlyPlan.backupAppPath).toBe('/Applications/Orca.prev.app')
@@ -502,17 +457,10 @@ describe('buildPersonalMacPlan', () => {
       prodInstallOnlyPlan.steps.some((step) => step.includes('/Applications/Orca.prev.app'))
     ).toBe(true)
 
-    const devInstallOnlyPlan = buildPersonalMacPlan({
-      options: parsePersonalBuildArgs(
-        ['--channel', 'dev', '--install-only', '--allow-commit-mismatch'],
-        {}
-      ),
-      channelConfig: resolveChannelConfig('dev', 'arm64'),
-      identityInfo: null,
-      buildIdentity,
-      targetArch: 'arm64',
-      repoRoot: '/repo'
-    })
+    const devInstallOnlyPlan = planFor(
+      ['--channel', 'dev', '--install-only', '--allow-commit-mismatch'],
+      'dev'
+    )
     expect(devInstallOnlyPlan.mode).toBe('install-only')
     expect(devInstallOnlyPlan.backupAppPath).toBeNull()
     expect(devInstallOnlyPlan.steps.join('\n')).toContain('--allow-commit-mismatch')
@@ -553,68 +501,131 @@ describe('buildPersonalMacPlan', () => {
   })
 })
 
-describe('batched local macOS certificate signing config', () => {
-  const expectedSignerPath = resolve(
-    REPO_ROOT,
-    'config/scripts/desktop-distribution/macos/sign-mac-app.mjs'
-  )
+describe('macOS app bundle cleanup resilience (ENOTEMPTY)', () => {
+  const errnoError = (code) => Object.assign(new Error(`${code}: directory not empty`), { code })
 
-  it('enables batched sign-mac-app with timestamp="none" when CSC_NAME is a local certificate', () => {
-    const localCertConfig = loadElectronBuilderConfigWithEnv({
-      CSC_NAME: DEFAULT_SIGN_IDENTITY,
-      ORCA_PERSONAL_DEV: '1'
+  it('falls back to /bin/rm -rf when rmSync throws ENOTEMPTY and verifies path is gone', () => {
+    let present = true
+    const rmSyncSpy = vi.fn(() => {
+      throw errnoError('ENOTEMPTY')
     })
-    expect(localCertConfig.mac.sign).toBe(expectedSignerPath)
-    expect(localCertConfig.mac.timestamp).toBe('none')
-    expect(localCertConfig.mac.hardenedRuntime).toBe(false)
-    expect(localCertConfig.mac.notarize).toBe(false)
-
-    const adHocConfig = loadElectronBuilderConfigWithEnv({ CSC_NAME: '-' })
-    expect(adHocConfig.mac.sign).toBeUndefined()
-    expect(adHocConfig.mac.timestamp).toBeUndefined()
-
-    const releaseConfig = loadElectronBuilderConfigWithEnv({
-      ORCA_MAC_RELEASE: '1',
-      CSC_NAME: 'Developer ID Application: Example'
+    const spawnSpy = vi.fn(() => {
+      present = false
+      return { status: 0, stdout: '', stderr: '' }
     })
-    expect(releaseConfig.mac.sign).toBe(expectedSignerPath)
-    expect(releaseConfig.mac.timestamp).toBeUndefined()
-    expect(releaseConfig.mac.hardenedRuntime).toBe(true)
-    expect(releaseConfig.mac.notarize).toBe(true)
+    const result = removeAppPathRobustly('/Applications/.Orca.prev.app.old.21039', {
+      platform: 'darwin',
+      deps: {
+        existsSync: () => present,
+        rmSync: rmSyncSpy,
+        spawnSync: spawnSpy,
+        sleep: () => {},
+        warn: vi.fn()
+      }
+    })
+    expect(result).toEqual({ removed: true, usedFallback: true, warning: null })
+    expect(rmSyncSpy).toHaveBeenCalledWith('/Applications/.Orca.prev.app.old.21039', {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 200
+    })
+    expect(spawnSpy).toHaveBeenCalledWith(
+      '/bin/rm',
+      ['-rf', '--', '/Applications/.Orca.prev.app.old.21039'],
+      { encoding: 'utf8' }
+    )
   })
 
-  it('preserves timestamp="none" and batchCodesignCalls=true through signMacApp', async () => {
-    const signSpy = vi.fn().mockResolvedValue(undefined)
-    const retrySpy = vi.fn((fn) => fn())
-    await signMacApp(
-      {
-        app: '/tmp/Orca Plane Dev.app',
-        optionsForFile: () => ({
-          entitlements: 'resources/build/entitlements.mac.plist',
-          hardenedRuntime: false,
-          timestamp: 'none'
-        })
-      },
-      { sign: signSpy, retry: retrySpy }
-    )
-    expect(retrySpy).toHaveBeenCalledTimes(1)
-    expect(signSpy).toHaveBeenCalledTimes(1)
-    const callOptions = signSpy.mock.calls[0][0]
-    expect(callOptions.batchCodesignCalls).toBe(true)
-    expect(callOptions.optionsForFile('/tmp/Orca Plane Dev.app/Contents/MacOS/Orca', {})).toEqual({
-      entitlements: 'resources/build/entitlements.mac.plist',
-      hardenedRuntime: false,
-      timestamp: 'none'
+  it('retries /bin/rm -rf on EBUSY/EPERM with backoff until the path is cleared', () => {
+    let present = true
+    const sleeps = []
+    const spawnSpy = vi.fn(() => {
+      if (spawnSpy.mock.calls.length === 1) {
+        return { status: 1, stdout: '', stderr: 'Resource busy' }
+      }
+      present = false
+      return { status: 0, stdout: '', stderr: '' }
     })
-    expect(
-      callOptions.optionsForFile(
-        '/tmp/Orca Plane Dev.app/Contents/Resources/node_modules/serve-sim/dist/simduo/serve-sim-duo-hid',
-        {}
-      )
-    ).toEqual({
-      entitlements: ['com.apple.security.cs.allow-dyld-environment-variables'],
-      hardenedRuntime: false,
-      timestamp: 'none'
+    const result = removeAppPathRobustly('/Applications/.Orca.app.old.999', {
+      platform: 'darwin',
+      fallbackDelayMs: 100,
+      deps: {
+        existsSync: () => present,
+        rmSync: () => {
+          throw errnoError('EBUSY')
+        },
+        spawnSync: spawnSpy,
+        sleep: (ms) => sleeps.push(ms),
+        warn: vi.fn()
+      }
     })
+    expect(result).toEqual({ removed: true, usedFallback: true, warning: null })
+    expect(spawnSpy).toHaveBeenCalledTimes(2)
+    expect(sleeps).toEqual([100])
+  })
+
+  it('warns without interrupting backup/install when post-swap .old.<pid> cleanup fails, but fails fast on pre-swap staging errors', () => {
+    const target = '/Applications/Orca.prev.app'
+    const staging = `/Applications/.Orca.prev.app.staging.${process.pid}`
+    const displaced = `/Applications/.Orca.prev.app.old.${process.pid}`
+    const existing = new Set(['/Applications/Orca.app', target])
+    const warnSpy = vi.fn()
+    const spawnSpy = vi.fn(() => ({ status: 1, stdout: '', stderr: 'Directory not empty' }))
+    const robustRemove = (path, opts) =>
+      removeAppPathRobustly(path, {
+        ...opts,
+        platform: 'darwin',
+        deps: {
+          existsSync: (p) => existing.has(p),
+          rmSync: () => {
+            throw errnoError('ENOTEMPTY')
+          },
+          spawnSync: spawnSpy,
+          sleep: () => {},
+          warn: warnSpy
+        }
+      })
+
+    expect(() =>
+      swapBundleAtomically('/Applications/Orca.app', target, {
+        copySource: true,
+        cwd: '/repo',
+        deps: {
+          existsSync: (p) => existing.has(p),
+          renameSync: (from, to) => {
+            existing.delete(from)
+            existing.add(to)
+          },
+          runChecked: (cmd, args) => {
+            if (cmd === 'ditto') {
+              existing.add(args[1])
+            }
+          },
+          removePath: robustRemove
+        }
+      })
+    ).not.toThrow()
+    expect(existing.has(target)).toBe(true)
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(displaced))
+    expect(spawnSpy).toHaveBeenCalledTimes(3)
+
+    // Pre-swap staging paths that refuse to clear must abort strictly before touching target.
+    existing.delete(displaced)
+    existing.add(staging)
+    const moveSpy = vi.fn()
+    expect(() =>
+      swapBundleAtomically('/Applications/Orca.app', target, {
+        copySource: true,
+        cwd: '/repo',
+        deps: {
+          existsSync: (p) => existing.has(p),
+          renameSync: moveSpy,
+          runChecked: vi.fn(),
+          removePath: robustRemove
+        }
+      })
+    ).toThrow(/Failed to remove .*\.Orca\.prev\.app\.staging\./)
+    expect(moveSpy).not.toHaveBeenCalled()
   })
 })

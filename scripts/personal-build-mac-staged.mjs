@@ -2,7 +2,116 @@
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+
+const RETRYABLE_REMOVE_ERROR_CODES = new Set(['ENOTEMPTY', 'EBUSY', 'EPERM'])
+
+function sleepSync(ms) {
+  if (ms > 0) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+  }
+}
+
+function getErrorCode(error) {
+  return error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+    ? error.code
+    : null
+}
+
+function formatRemovalFailure(error, rmResult, stillExists) {
+  if (rmResult) {
+    if (rmResult.error) {
+      return `/bin/rm -rf failed (${rmResult.error.message})`
+    }
+    if (rmResult.status !== 0) {
+      const detail = rmResult.stderr?.trim() || `exit status ${rmResult.status}`
+      return `/bin/rm -rf failed (${detail})`
+    }
+    if (stillExists) {
+      return '/bin/rm -rf exited 0 but path still exists'
+    }
+  }
+  if (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+  return stillExists ? 'path still exists after removal' : 'unknown removal error'
+}
+
+export function removeAppPathRobustly(
+  targetPath,
+  {
+    bestEffort = false,
+    rmRetries = 5,
+    rmRetryDelayMs = 200,
+    fallbackAttempts = 3,
+    fallbackDelayMs = 250,
+    platform = process.platform,
+    deps = {}
+  } = {}
+) {
+  const {
+    existsSync: checkExists = existsSync,
+    rmSync: removeSync = rmSync,
+    spawnSync: runSpawn = spawnSync,
+    sleep = sleepSync,
+    warn = console.warn
+  } = deps
+
+  if (!checkExists(targetPath)) {
+    return { removed: true, usedFallback: false, warning: null }
+  }
+
+  let primaryError = null
+  try {
+    removeSync(targetPath, {
+      recursive: true,
+      force: true,
+      maxRetries: rmRetries,
+      retryDelay: rmRetryDelayMs
+    })
+  } catch (error) {
+    primaryError = error
+  }
+
+  if (!primaryError && !checkExists(targetPath)) {
+    return { removed: true, usedFallback: false, warning: null }
+  }
+
+  const errorCode = getErrorCode(primaryError)
+  const shouldUsePosixFallback =
+    platform !== 'win32' && (!primaryError || RETRYABLE_REMOVE_ERROR_CODES.has(errorCode))
+
+  let lastRmResult = null
+  if (shouldUsePosixFallback) {
+    for (let attempt = 1; attempt <= fallbackAttempts; attempt += 1) {
+      if (!checkExists(targetPath)) {
+        return { removed: true, usedFallback: true, warning: null }
+      }
+      lastRmResult = runSpawn('/bin/rm', ['-rf', '--', targetPath], { encoding: 'utf8' })
+      if (!lastRmResult.error && lastRmResult.status === 0 && !checkExists(targetPath)) {
+        return { removed: true, usedFallback: true, warning: null }
+      }
+      if (attempt < fallbackAttempts) {
+        sleep(fallbackDelayMs * attempt)
+      }
+    }
+  }
+
+  const stillExists = checkExists(targetPath)
+  const reason = formatRemovalFailure(primaryError, lastRmResult, stillExists)
+  if (bestEffort) {
+    const warning =
+      `[personal-build] WARNING: Could not remove displaced temporary bundle ${targetPath} (${reason}). ` +
+      `Continuing because the atomic swap already succeeded; remove it manually later with: rm -rf "${targetPath}"`
+    warn(warning)
+    return { removed: false, usedFallback: shouldUsePosixFallback, warning }
+  }
+
+  throw new Error(
+    `Failed to remove ${targetPath}: ${reason}`,
+    primaryError ? { cause: primaryError } : undefined
+  )
+}
 
 export function mergeEnv(baseEnv, overrides) {
   const next = { ...baseEnv }
@@ -258,38 +367,46 @@ export function verifyPackagedApp(appPath, cwd) {
   console.log('[personal-build] CLI smoke test passed.')
 }
 
-export function swapBundleAtomically(sourceAppPath, targetAppPath, { copySource, cwd }) {
+export function swapBundleAtomically(sourceAppPath, targetAppPath, { copySource, cwd, deps = {} }) {
+  const {
+    existsSync: checkExists = existsSync,
+    renameSync: moveSync = renameSync,
+    runChecked: execChecked = runChecked,
+    removePath = (target, options) => removeAppPathRobustly(target, options)
+  } = deps
   const parentDir = dirname(targetAppPath)
-  const baseName = targetAppPath.slice(parentDir.length + 1)
+  const baseName = basename(targetAppPath)
   const stagingPath = copySource
     ? join(parentDir, `.${baseName}.staging.${process.pid}`)
     : sourceAppPath
   const displacedPath = join(parentDir, `.${baseName}.old.${process.pid}`)
-  rmSync(displacedPath, { recursive: true, force: true })
+  removePath(displacedPath, { bestEffort: false })
   if (copySource) {
-    rmSync(stagingPath, { recursive: true, force: true })
+    removePath(stagingPath, { bestEffort: false })
   }
   try {
     if (copySource) {
-      runChecked('ditto', [sourceAppPath, stagingPath], { cwd })
-      runChecked('codesign', ['--verify', '--strict', stagingPath], { cwd })
+      execChecked('ditto', [sourceAppPath, stagingPath], { cwd })
+      execChecked('codesign', ['--verify', '--strict', stagingPath], { cwd })
     }
-    const hadTarget = existsSync(targetAppPath)
+    const hadTarget = checkExists(targetAppPath)
     if (hadTarget) {
-      renameSync(targetAppPath, displacedPath)
+      moveSync(targetAppPath, displacedPath)
     }
     try {
-      renameSync(stagingPath, targetAppPath)
+      moveSync(stagingPath, targetAppPath)
     } catch (swapError) {
-      if (hadTarget && existsSync(displacedPath) && !existsSync(targetAppPath)) {
-        renameSync(displacedPath, targetAppPath)
+      if (hadTarget && checkExists(displacedPath) && !checkExists(targetAppPath)) {
+        moveSync(displacedPath, targetAppPath)
       }
       throw swapError
     }
-    rmSync(displacedPath, { recursive: true, force: true })
+    if (hadTarget) {
+      removePath(displacedPath, { bestEffort: true })
+    }
   } finally {
-    if (copySource) {
-      rmSync(stagingPath, { recursive: true, force: true })
+    if (copySource && checkExists(stagingPath)) {
+      removePath(stagingPath, { bestEffort: true })
     }
   }
 }
