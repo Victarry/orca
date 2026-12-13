@@ -74,6 +74,28 @@ export const EMULATOR_COMMAND_NAMES = [
   'emulatorExecRaw'
 ] as const satisfies readonly (keyof RuntimeEmulatorCommands)[]
 
+export function createLazyPlaneCommandsLoader(): () => Promise<RuntimePlaneCommands> {
+  let instance: RuntimePlaneCommands | null = null
+  let pending: Promise<RuntimePlaneCommands> | null = null
+  return () => {
+    if (instance) {
+      return Promise.resolve(instance)
+    }
+    if (!pending) {
+      pending = import('../integrations/plane/runtime-plane-commands')
+        .then(({ RuntimePlaneCommands }) => {
+          instance = new RuntimePlaneCommands()
+          return instance
+        })
+        .catch((error: unknown) => {
+          pending = null
+          throw error
+        })
+    }
+    return pending
+  }
+}
+
 export function bindLazyAsyncMethods<T extends object>(
   load: () => Promise<T>,
   names: readonly (keyof T)[]

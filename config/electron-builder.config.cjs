@@ -178,10 +178,6 @@ const rootPackageVersion = JSON.parse(
   readFileSync(join(__dirname, '..', 'package.json'), 'utf8')
 ).version
 const isWindowsBuild = isWindowsElectronBuilderTarget()
-const extraMetadata = buildElectronBuilderExtraMetadata({
-  versionOverride: devChannelBuildVersion ?? localBuildVersion,
-  packageVersion: rootPackageVersion
-})
 // Separate dev-channel repos: 24 hourly tags/day would evict stable/RC from the ten-entry release feed; isolate adhoc from hourly subscribers too.
 const devChannelRepo = isHourlyChannel ? 'orca-hourly' : isAdhocChannel ? 'orca-adhoc' : null
 const isPersonalDev =
@@ -192,9 +188,11 @@ const hasLocalMacSigningCert =
 const appId = isPersonalDev ? 'com.stablyai.orca.plane-dev' : 'com.stablyai.orca'
 const productName = isPersonalDev ? 'Orca Plane Dev' : 'Orca'
 const personalDevUserDataDirName = 'orca-plane-dev'
-const effectiveBuildVersion = devChannelBuildVersion ?? localBuildVersion
 const extraMetadata = {
-  ...(effectiveBuildVersion ? { version: effectiveBuildVersion } : {}),
+  ...buildElectronBuilderExtraMetadata({
+    versionOverride: devChannelBuildVersion ?? localBuildVersion,
+    packageVersion: rootPackageVersion
+  }),
   ...(isPersonalDev ? { productName } : {})
 }
 const featureWallResources = {

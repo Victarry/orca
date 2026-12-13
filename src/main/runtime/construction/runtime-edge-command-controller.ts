@@ -12,6 +12,7 @@ import type { RuntimePlaneCommands } from '../integrations/plane/runtime-plane-c
 import type { RpcBinarySender } from '../rpc/transports/rpc-binary-sender'
 import {
   bindLazyAsyncMethods,
+  createLazyPlaneCommandsLoader,
   EMULATOR_COMMAND_NAMES,
   JIRA_ASYNC_COMMAND_NAMES,
   PLANE_ASYNC_COMMAND_NAMES
@@ -178,8 +179,6 @@ export class RuntimeEdgeCommandController {
   private jiraInstance: RuntimeJiraCommands | null = null
   private jiraPromise: Promise<RuntimeJiraCommands> | null = null
   private readonly jiraHost: ConstructorParameters<typeof RuntimeJiraCommands>[0]
-  private planeInstance: RuntimePlaneCommands | null = null
-  private planePromise: Promise<RuntimePlaneCommands> | null = null
   private emulatorInstance: RuntimeEmulatorCommands | null = null
   private emulatorPromise: Promise<RuntimeEmulatorCommands> | null = null
   private readonly emulatorHost: EmulatorHost
@@ -212,7 +211,7 @@ export class RuntimeEdgeCommandController {
         this.jiraInstance
           ? this.jiraInstance.jiraCancelGenerateIssueSummary(cancelArgs, owner)
           : { ok: true },
-      ...bindLazyAsyncMethods(() => this.loadPlane(), PLANE_ASYNC_COMMAND_NAMES),
+      ...bindLazyAsyncMethods(createLazyPlaneCommandsLoader(), PLANE_ASYNC_COMMAND_NAMES),
       ...bindBrowserMethods(this.browser, BROWSER_COMMAND_NAMES),
       ...bindLazyAsyncMethods(() => this.loadEmulator(), EMULATOR_COMMAND_NAMES),
       // Attaches and pane closes are counted per viewer, so one person's close keeps another's stream.
@@ -240,24 +239,6 @@ export class RuntimeEdgeCommandController {
         })
     }
     return this.jiraPromise
-  }
-
-  private loadPlane(): Promise<RuntimePlaneCommands> {
-    if (this.planeInstance) {
-      return Promise.resolve(this.planeInstance)
-    }
-    if (!this.planePromise) {
-      this.planePromise = import('../integrations/plane/runtime-plane-commands')
-        .then(({ RuntimePlaneCommands }) => {
-          this.planeInstance = new RuntimePlaneCommands()
-          return this.planeInstance
-        })
-        .catch((error: unknown) => {
-          this.planePromise = null
-          throw error
-        })
-    }
-    return this.planePromise
   }
 
   private loadEmulator(): Promise<RuntimeEmulatorCommands> {
