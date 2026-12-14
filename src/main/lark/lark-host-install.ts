@@ -27,11 +27,11 @@ export function installLarkHost(options: InstallLarkHostOptions): InstalledLarkH
     if (stopped || !isEnabled()) {
       return Promise.resolve(null)
     }
-    if (instance) {
-      return Promise.resolve(instance)
-    }
     if (activating) {
       return activating
+    }
+    if (instance) {
+      return Promise.resolve(instance)
     }
     activating = load()
       .then(async ({ LarkHostService: ServiceCtor }) => {
@@ -50,6 +50,14 @@ export function installLarkHost(options: InstallLarkHostOptions): InstalledLarkH
           }
           created.stop()
           throw error
+        }
+        if (stopped || !isEnabled()) {
+          if (instance === created) {
+            instance = null
+            options.onInstance(null)
+          }
+          created.stop()
+          return null
         }
         return created
       })

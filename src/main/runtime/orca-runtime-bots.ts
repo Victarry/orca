@@ -66,6 +66,8 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
   ensureTelegramHost: (() => Promise<TelegramHostService | null>) | null = null
   /** Local Feishu/Lark host lifecycle manager; dark until the cloud allowlist flag is on. */
   larkHost: LarkHostService | null = null
+  /** Lazily boots or awaits larkHost when setup, RPC, or bot cleanup runs. */
+  ensureLarkHost: (() => Promise<LarkHostService | null>) | null = null
 
   private readonly botWriteListeners = new Set<() => void>()
   private lastProjectBoundBotMcpScopes: ProjectBoundBotMcpScopesSnapshot | null = null
@@ -142,7 +144,7 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
           ? this.telegramHost.forgetBot(botId)
           : this.ensureTelegramHost?.().then((host) => host?.forgetBot(botId))
       )?.catch(() => undefined)
-      void this.larkHost?.forgetBot(botId).catch(() => undefined)
+      void ((await this.ensureLarkHost?.()) ?? this.larkHost)?.forgetBot(botId).catch(() => {})
       void this.bots.slackIcons.forget(botId).catch(() => undefined)
     }
   })

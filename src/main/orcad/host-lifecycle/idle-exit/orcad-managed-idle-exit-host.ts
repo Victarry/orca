@@ -113,9 +113,11 @@ async function startOrcadManagedIdleExit(
       // Replacement must target only the daemon incarnation that agreed to retire.
       const retiringPid = getCurrentDaemonPid()
       const outcome = await stopForIdle(input, evidence, retireOrcadDaemonIfIdle)
-      // Clients/providers can return while the retirement reply is pending.
+      const nonTerminalWork = await hasNonTerminalWork()
+      // Clients/providers can return while the retirement reply or probe check is pending.
       const activity = input.rpc.readClientActivity()
       if (
+        nonTerminalWork ||
         hasChatProviders() ||
         activity.openConnections > 0 ||
         activity.requestsInFlight > 0 ||

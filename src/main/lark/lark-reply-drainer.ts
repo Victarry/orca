@@ -66,6 +66,10 @@ export class LarkReplyDrainer {
     this.retryAttempts.delete(appId)
   }
 
+  hasPendingOutbox(): boolean {
+    return this.running.size > 0 || this.again.size > 0 || this.retryTimers.size > 0
+  }
+
   async drain(onlyAppId?: string): Promise<void> {
     const journal = this.deps.replyJournal?.() ?? null
     if (!journal) {

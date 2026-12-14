@@ -438,4 +438,34 @@ describe('BOT_LARK_METHODS', () => {
     expect(liveCode).toMatch(/^\d{6}$/)
     expect(host.router.getActivePairingCode(APP_ID)).toBe(liveCode)
   })
+
+  it('awaits ensureLarkHost during startup instead of failing bots.lark.state with lark_off', async () => {
+    process.env.ORCA_TEST_LARK_CONNECTOR = '1'
+    let resolveHost!: (service: LarkHostService | null) => void
+    const pendingHost = new Promise<LarkHostService | null>((resolve) => {
+      resolveHost = resolve
+    })
+    const ensureLarkHost = vi.fn(() => pendingHost)
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal RpcContext simulating unmounted larkHost during async boot
+    const bootingCtx = {
+      runtime: {
+        larkHost: null as LarkHostService | null,
+        ensureLarkHost,
+        bots: ctx.runtime.bots
+      }
+    } as unknown as RpcContext
+
+    const statePromise = callMethod<{ ok: boolean; value?: { apps: unknown[] } }>(
+      'bots.lark.state',
+      null,
+      bootingCtx
+    )
+    expect(ensureLarkHost).toHaveBeenCalledTimes(1)
+
+    await host.start()
+    bootingCtx.runtime.larkHost = host
+    resolveHost(host)
+
+    expect(await statePromise).toEqual({ ok: true, value: { apps: [] } })
+  })
 })

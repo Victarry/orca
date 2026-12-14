@@ -48,7 +48,7 @@ export class LarkBridge {
   private readonly patchThrottleMs: number
   private readonly turns = new Map<string, ActiveLarkTurnUi[]>()
   private readonly replyInThreadDisabled = new Set<string>()
-  private readonly drainer: LarkReplyDrainer
+  readonly drainer: LarkReplyDrainer
   private unwatch: (() => void) | null = null
 
   constructor(deps: LarkBridgeDeps) {

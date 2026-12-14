@@ -5,6 +5,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useTranslate } from '@/i18n/use-translate'
 import {
   BOT_MAX_CONNECTOR_WORKSPACES,
+  botLarkApps,
   botTelegramBots,
   type Bot
 } from '../../../../../shared/bot-types'
@@ -119,9 +120,10 @@ export function DirectAppRow({
   const t = useTranslate()
   const connector = 'connector' in row ? row.connector : null
   // A bot on Slack, Linear or GitHub can join another workspace or org; Google is once per bot.
-  // Telegram stops at the bots a record keeps, as the host refuses another.
+  // Telegram and Lark stop at the apps a record keeps, as the host refuses another.
   const full =
-    connector?.id === 'telegram' && botTelegramBots(bot).length >= BOT_MAX_CONNECTOR_WORKSPACES
+    (connector?.id === 'telegram' && botTelegramBots(bot).length >= BOT_MAX_CONNECTOR_WORKSPACES) ||
+    (connector?.id === 'lark' && botLarkApps(bot).length >= BOT_MAX_CONNECTOR_WORKSPACES)
   const another =
     row.added && connector && connector.id !== 'google' && !full
       ? connector.id === 'github'

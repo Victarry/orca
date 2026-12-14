@@ -83,4 +83,45 @@ describe('installLarkHost (switch OFF dark & free)', () => {
     expect(await installed.ensureStarted()).toBeInstanceOf(StubService)
     installed.stop()
   })
+
+  it('waits for in-flight start() across concurrent ensureStarted() callers', async () => {
+    let releaseStart!: () => void
+    const startGate = new Promise<void>((resolve) => {
+      releaseStart = resolve
+    })
+    let started = false
+    const { LarkHostService } = await import('./lark-host-service')
+    class SlowService extends LarkHostService {
+      override async start(): Promise<void> {
+        await startGate
+        started = true
+      }
+      override stop(): void {}
+    }
+    const loadService = vi.fn(async () => ({ LarkHostService: SlowService }))
+    const installed = installLarkHost({
+      deps: {
+        userDataPath: '/unused',
+        getBots: () => [],
+        seam: () => null,
+        host: () => ({})
+      },
+      onInstance: () => {},
+      isEnabled: () => true,
+      loadService
+    })
+
+    const p1 = installed.ensureStarted()
+    const p2 = installed.ensureStarted()
+    await Promise.resolve()
+    expect(started).toBe(false)
+
+    releaseStart()
+    const [r1, r2] = await Promise.all([p1, p2])
+    expect(started).toBe(true)
+    expect(r1).toBeInstanceOf(SlowService)
+    expect(r2).toBe(r1)
+    expect(loadService).toHaveBeenCalledTimes(1)
+    installed.stop()
+  })
 })
