@@ -8,7 +8,10 @@ import {
 import { withTriggerNames } from '../../shared/automation-trigger-filters'
 import { assertWorkflowRepoRef, needsWorkflows } from '../../shared/automation-github-triggers'
 import type { AutomationBotResultsTo } from '../../shared/automation-bot-target'
-import { parseLarkAutomationTarget } from '../../shared/automations/lark-results-target'
+import {
+  parseLarkAutomationTarget,
+  resolveSavedLarkAutomationTarget
+} from '../../shared/automations/lark-results-target'
 import type {
   Automation,
   AutomationUpdateInput
@@ -82,7 +85,8 @@ export async function withPlaceRefs(
   resolve: ConnectorRefResolver | null,
   botId: string,
   next: BotPlaces,
-  saved: BotPlaces = {}
+  saved: BotPlaces = {},
+  larkAppIds?: readonly string[]
 ): Promise<BotPlaces> {
   const savedRules = (saved.on ?? []).flatMap((rule) => (isConnectorTrigger(rule) ? [rule] : []))
   const placeKey = (
@@ -201,7 +205,7 @@ export async function withPlaceRefs(
     ))
   const resultsTo =
     typeof next.resultsTo === 'object'
-      ? await resultRef(resolve, botId, next.resultsTo, saved.resultsTo)
+      ? await resultRef(resolve, botId, next.resultsTo, saved.resultsTo, larkAppIds)
       : next.resultsTo
   return { ...(on ? { on } : {}), ...(resultsTo === undefined ? {} : { resultsTo }) }
 }
@@ -245,7 +249,8 @@ async function resultRef(
   resolve: ConnectorRefResolver | null,
   botId: string,
   next: ResultPlace,
-  saved: AutomationBotResultsTo | undefined
+  saved: AutomationBotResultsTo | undefined,
+  larkAppIds?: readonly string[]
 ): Promise<ResultPlace> {
   if ('planeIssue' in next) {
     const normalized = next.planeIssue.trim()
@@ -255,13 +260,8 @@ async function resultRef(
     return { planeIssue: normalized }
   }
   if ('lark' in next) {
-    const parsed = parseLarkAutomationTarget(next.lark)
-    if (!parsed) {
-      throw new Error(
-        'Results go to Feishu / Lark by owner, oc_<chatId>, <appId>:owner, or <appId>:oc_<chatId>.'
-      )
-    }
-    return { lark: parsed.normalized }
+    const savedLark = typeof saved === 'object' && 'lark' in saved ? saved.lark : undefined
+    return { lark: resolveSavedLarkAutomationTarget(next.lark, savedLark, larkAppIds) }
   }
   const channel = 'channel' in next
   const value = resultPlaceValue(next)
@@ -301,13 +301,15 @@ export async function withPatchPlaceRefs(
   resolve: ConnectorRefResolver | null,
   botId: string,
   patch: Pick<AutomationUpdateInput, 'on' | 'bot'>,
-  saved?: Pick<Automation, 'on' | 'bot'>
+  saved?: Pick<Automation, 'on' | 'bot'>,
+  larkAppIds?: readonly string[]
 ): Promise<Pick<AutomationUpdateInput, 'on' | 'bot'>> {
   const placed = await withPlaceRefs(
     resolve,
     botId,
     { on: patch.on, resultsTo: patch.bot?.resultsTo },
-    { on: saved?.on, resultsTo: saved?.bot?.resultsTo }
+    { on: saved?.on, resultsTo: saved?.bot?.resultsTo },
+    larkAppIds
   )
   return {
     ...(placed.on ? { on: placed.on } : {}),

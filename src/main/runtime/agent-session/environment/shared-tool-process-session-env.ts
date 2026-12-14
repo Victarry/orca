@@ -4,11 +4,17 @@ import {
   ORCA_AGENT_SESSION_TOOL_TOKEN_ENV,
   SHARED_TOOL_PROCESS_CLI_ENV
 } from '../../../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
+import { ORCA_AGENT_SESSION_CALLER_TOKEN_ENV } from '../../../../shared/agent-session/lifecycle/launch/agent-session-caller-token-env'
+
+const SESSION_CALLER_ENV_KEYS: readonly string[] = [
+  ...CALLER_IDENTITY_ENV,
+  ORCA_AGENT_SESSION_CALLER_TOKEN_ENV
+]
 
 /** Every name `sharedToolProcessSessionEnv` writes to a session's published tool env file. */
 export const SHARED_TOOL_PROCESS_SESSION_ENV_NAMES: readonly string[] = [
   ...SHARED_TOOL_PROCESS_CLI_ENV,
-  ...CALLER_IDENTITY_ENV,
+  ...SESSION_CALLER_ENV_KEYS,
   ORCA_AGENT_SESSION_TOOL_TOKEN_ENV
 ]
 
@@ -43,13 +49,15 @@ export function sharedToolProcessSessionEnv(
   token: string
 ): { caller: Record<string, string>; tools: Record<string, string | null> } {
   const caller = Object.fromEntries(
-    CALLER_IDENTITY_ENV.flatMap((key) => (sealed[key] === undefined ? [] : [[key, sealed[key]]]))
+    SESSION_CALLER_ENV_KEYS.flatMap((key) =>
+      sealed[key] === undefined ? [] : [[key, sealed[key]]]
+    )
   )
   return {
     caller,
     tools: {
       ...Object.fromEntries(SHARED_TOOL_PROCESS_CLI_ENV.map((key) => [key, sealed[key] ?? null])),
-      ...Object.fromEntries(CALLER_IDENTITY_ENV.map((key) => [key, null])),
+      ...Object.fromEntries(SESSION_CALLER_ENV_KEYS.map((key) => [key, null])),
       [ORCA_AGENT_SESSION_TOOL_TOKEN_ENV]: token
     }
   }

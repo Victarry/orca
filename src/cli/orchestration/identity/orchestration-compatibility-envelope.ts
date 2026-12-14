@@ -27,27 +27,37 @@ export function createChatCallerEvidence(
   env: NodeJS.ProcessEnv
 ): RuntimeOrchestrationEnvelope['orchestrationCompatibilityEvidence'] {
   const agentSessionId = readInjectedAgentSessionId(env)
-  if (!agentSessionId || readOrchestrationCompatibilityEvidence(env)?.host) {
+  const full = readOrchestrationCompatibilityEvidence(env)
+  if (!agentSessionId || full?.host) {
     return undefined
   }
-  return { agentSessionId }
+  return {
+    agentSessionId,
+    ...(full?.callerToken ? { callerToken: full.callerToken } : {}),
+    ...(full?.spawnToken ? { spawnToken: full.spawnToken } : {}),
+    ...(full?.botToolsToken ? { botToolsToken: full.botToolsToken } : {}),
+    ...(full?.structuredSession ? { structuredSession: true as const } : {})
+  }
 }
 
 /** Methods whose calling agent session the host verifies: a launch, which it records in the caller's
- *  chat (older hosts ignore the evidence), and automation, item and connector post writes, which act
- *  for that session. */
+ *  chat (older hosts ignore the evidence), and item / connector post writes, which act for that session. */
 const SESSION_EVIDENCE_METHODS: ReadonlySet<string> = new Set([
   'agent.launch',
   'agent.launchReplay',
-  'automation.create',
-  'automation.update',
   ...BOT_ITEM_WRITE_METHOD_NAMES,
   ...CONNECTOR_POST_METHOD_NAMES
 ])
 
-const BOT_ITEM_READS: ReadonlySet<string> = new Set([
+/** Methods that verify either a structured chat session OR a terminal-only worker's handle/dispatch. */
+const CALLER_AND_WORKER_EVIDENCE_METHODS: ReadonlySet<string> = new Set([
   ...BOT_ITEM_READ_METHOD_NAMES,
-  ...LARK_CLI_RPC_METHOD_NAMES
+  ...LARK_CLI_RPC_METHOD_NAMES,
+  'bots.connectors',
+  'automation.create',
+  'automation.update',
+  'webhooks.pause',
+  'webhooks.delete'
 ])
 
 function namesChatCaller(method: string): boolean {
@@ -63,8 +73,12 @@ export class OrchestrationRequestEvidence {
 
   constructor(env: NodeJS.ProcessEnv) {
     this.orchestration = createOrchestrationCompatibilityEnvelope(env)
-    const { agentSessionId: _session, ...shell } =
-      this.orchestration.orchestrationCompatibilityEvidence ?? {}
+    const {
+      agentSessionId: _session,
+      callerToken: _caller,
+      spawnToken: _spawn,
+      ...shell
+    } = this.orchestration.orchestrationCompatibilityEvidence ?? {}
     this.remoteRead = {
       ...this.orchestration,
       orchestrationCompatibilityEvidence: Object.keys(shell).length > 0 ? shell : undefined
@@ -89,9 +103,12 @@ export class OrchestrationRequestEvidence {
         orchestrationCompatibilityEvidence: this.orchestration.orchestrationCompatibilityEvidence
       }
     }
-    // An item read names its chat, or its worker's terminal, so it reaches only what that caller may.
-    if (BOT_ITEM_READS.has(method) && !request.remote) {
-      const evidence = { ...this.remoteRead.orchestrationCompatibilityEvidence, ...this.chatCaller }
+    // Bot reads, Lark CLI, connectors, automations and webhook toggles name their chat or worker terminal.
+    if (CALLER_AND_WORKER_EVIDENCE_METHODS.has(method) && !request.remote) {
+      const evidence = {
+        ...this.remoteRead.orchestrationCompatibilityEvidence,
+        ...this.chatCaller
+      }
       return Object.keys(evidence).length > 0
         ? { orchestrationCompatibilityEvidence: evidence }
         : {}

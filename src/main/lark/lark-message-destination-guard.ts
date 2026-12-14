@@ -72,6 +72,8 @@ export async function resolveAndGuardLarkMessageDestination(input: {
   }
   const actualChatId = msg.chatId
   const actualThreadId = msg.threadId
+  let resolvedThreadId = actualThreadId
+  let strictThread = false
   let verifiedDmPartner: string | null | undefined
 
   if (nominalTarget) {
@@ -90,6 +92,9 @@ export async function resolveAndGuardLarkMessageDestination(input: {
           `Refused: target thread "${nominalTarget.threadId}" does not match reply-to message "${messageId}" in chat "${actualChatId}".`
         )
       }
+      // Preserve explicit thread binding even when Feishu getMessage omits thread_id on the root message.
+      resolvedThreadId = nominalTarget.threadId
+      strictThread = true
     }
     if (nominalTarget.kind === 'owner' || nominalTarget.kind === 'open_id') {
       const expectedOpenId = nominalTarget.kind === 'owner' ? app.ownerOpenId : nominalTarget.openId
@@ -128,15 +133,16 @@ export async function resolveAndGuardLarkMessageDestination(input: {
     }
   }
 
-  if (actualThreadId) {
+  if (resolvedThreadId) {
     return {
       kind: 'thread',
       receiveIdType: 'reply',
       receiveId: messageId,
       chatId: actualChatId,
-      threadId: actualThreadId,
+      threadId: resolvedThreadId,
       replyToMessageId: messageId,
-      label: `thread ${actualThreadId} (${actualChatId})`
+      ...(strictThread ? { strictThread: true } : {}),
+      label: `thread ${resolvedThreadId} (${actualChatId})`
     }
   }
   return {

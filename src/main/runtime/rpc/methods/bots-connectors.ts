@@ -10,7 +10,7 @@ import { readGhSignIn } from '../../../bots/bot-local-sign-ins'
 import { orcaSignInServer } from '../../../bots/orca-sign-in-server'
 import { resolveGoogleConnect } from '../../../google/google-connect-slot'
 import { readGoogleDefaultAccount } from '../../../google/google-credential-store'
-import { readLocalLarkConnectors } from '../../../lark/lark-connectors-view'
+import { readScopedLocalLarkConnectors } from '../../../lark/lark-connectors-view'
 import { getPlaneStatus } from '../../../plane/plane-api-client'
 import { botOfSession } from '../../../bots/bot-session-tabs'
 import { defineMethod, InvalidArgumentError } from '../core'
@@ -79,7 +79,7 @@ export const BOT_CONNECTORS_METHOD = defineMethod({
     const googleConnect = await resolveGoogleConnect()
     const [planeStatus, localLark] = await Promise.all([
       getPlaneStatus().catch(() => ({ connected: false, sites: [] })),
-      readLocalLarkConnectors(runtime, bot.id).catch(() => null)
+      readScopedLocalLarkConnectors(context, bot, callerSessionId).catch(() => null)
     ])
     const mergedWorkspaces: Workspaces = {
       workspaces: [...workspaces.workspaces, ...(localLark?.workspaces ?? [])],

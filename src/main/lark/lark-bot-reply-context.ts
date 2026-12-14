@@ -9,7 +9,7 @@ import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { RpcContext } from '../runtime/rpc/core'
 import { ConnectorActError } from '../runtime/rpc/methods/connector-act-error'
 import { readBotTurn } from '../runtime/rpc/methods/orchestration/messaging/bot-recipient'
-import { verifyMatchedSessionCaller } from './lark-cli-caller'
+import { resolveBotAllowedFileRoots, verifyMatchedSessionCaller } from './lark-cli-caller'
 import type { LarkHostService } from './lark-host-service'
 import { parseLarkConversationExternalId } from './lark-message-text'
 import type { LarkSessionTurnReader } from './lark-proactive-guard'
@@ -22,6 +22,7 @@ import {
 import {
   issueLarkReplyTicket,
   validateLarkReplyTicket,
+  type LarkAuthoritativeTurnSnapshot,
   type LarkPublishedWorkSnapshot
 } from './lark-reply-tickets'
 import { larkConnectorOn } from './lark-switch'
@@ -48,6 +49,7 @@ type PublishedWorkLookup = {
 export type ResolveLarkReplyDeps = {
   structuredHost?: () => PublishedWorkLookup | null
   readTurn?: LarkSessionTurnReader
+  readAuthoritativeTurn?: (sessionId: string) => LarkAuthoritativeTurnSnapshot | null
 }
 
 export async function resolveLarkHostForReply(
@@ -241,10 +243,18 @@ export async function throwIfLocalLarkReplyRequired(
     openerItemId: active.openerItemId,
     seamTurnId: active.seamTurnId
   })
+  const bot = runtime.bots.list().find((entry) => entry.id === active.botId)
+  const allowedFileRoots = bot
+    ? resolveBotAllowedFileRoots(runtime, bot, verifiedSessionId, verifiedSessionId)
+    : undefined
   throw new ConnectorActError(
     LARK_LOCAL_REPLY_REQUIRED,
     'Local Feishu / Lark turn requires bots.lark.cliReply.',
-    { larkReplyTicket: ticket.ticket, replyId: ticket.replyId }
+    {
+      larkReplyTicket: ticket.ticket,
+      replyId: ticket.replyId,
+      ...(allowedFileRoots?.length ? { allowedFileRoots } : {})
+    }
   )
 }
 
@@ -257,7 +267,7 @@ export function resolveFrozenLarkReplyContext(
     replyId: string
     now?: number
   },
-  deps: Pick<ResolveLarkReplyDeps, 'structuredHost'> = {}
+  deps: Pick<ResolveLarkReplyDeps, 'structuredHost' | 'readAuthoritativeTurn'> = {}
 ): ActiveLarkReplyContext {
   const currentWork = (deps.structuredHost ?? getStructuredAgentSessionHost)()?.publishedWork(
     input.verifiedSessionId
@@ -265,12 +275,17 @@ export function resolveFrozenLarkReplyContext(
   const currentTarget =
     runtime.getExternalConversationSeam?.()?.replyTarget(chatPaneKey(input.verifiedSessionId)) ??
     null
+  const authoritativeTurn =
+    currentWork === undefined
+      ? (deps.readAuthoritativeTurn?.(input.verifiedSessionId) ?? null)
+      : null
   const frozen = validateLarkReplyTicket({
     ticketId: input.ticketId,
     verifiedSessionId: input.verifiedSessionId,
     replyId: input.replyId,
     currentWork,
     currentTarget,
+    authoritativeTurn,
     now: input.now
   })
   return {

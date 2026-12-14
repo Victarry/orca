@@ -160,34 +160,30 @@ export const AUTOMATION_METHODS = [
     params: AutomationUpdate,
     handler: async (params, context) => {
       refuseFromLookAround(params.callerSessionId, context)
+      const existing = context.runtime.showAutomation(params.id, params.expectedOwner)
+      const unchangedSince = { on: existing.on, bot: existing.bot }
       const nextResultsTo = params.updates.bot?.resultsTo
       if (isLarkResultsTarget(nextResultsTo)) {
         await assertAutomationLarkTargetAllowed({
           context,
           callerSessionId: params.callerSessionId,
-          targetBotId: params.updates.bot?.botId,
+          targetBotId: params.updates.bot?.botId ?? existing.bot?.botId,
           larkTarget: nextResultsTo.lark
         })
-      } else {
-        let existing: Automation | undefined
-        try {
-          existing = context.runtime.showAutomation?.(params.id, params.expectedOwner)
-        } catch {
-          existing = undefined
-        }
-        if (isLarkResultsTarget(existing?.bot?.resultsTo)) {
-          await assertAutomationLarkTargetAllowed({
-            context,
-            callerSessionId: params.callerSessionId,
-            targetBotId: existing.bot?.botId,
-            larkTarget: existing.bot.resultsTo.lark
-          })
-        }
+      }
+      if (isLarkResultsTarget(existing.bot?.resultsTo)) {
+        await assertAutomationLarkTargetAllowed({
+          context,
+          callerSessionId: params.callerSessionId,
+          targetBotId: existing.bot?.botId,
+          larkTarget: existing.bot.resultsTo.lark
+        })
       }
       const automation = await context.runtime.updateAutomation(params.id, params.updates, {
         expectedOwner: mutationOwner(params.id, params.expectedOwner, context),
         destination: params.destination,
-        expectedWorkspaceMode: params.expectedWorkspaceMode
+        expectedWorkspaceMode: params.expectedWorkspaceMode,
+        unchangedSince
       })
       const caller = chatOfCaller(params.callerSessionId, context)
       recordAutomationSavedCard(caller, 'updated', automation)

@@ -1,9 +1,18 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ORCA_CLOUD_LARK_CONNECTOR_FLAG } from '../../shared/orca-profiles/orca-cloud-capabilities'
+import { createDefaultLocalOrcaProfile } from '../../shared/orca-profiles/orca-profiles'
+import { setSecretStore } from '../../shared/secure-storage/secret-store'
+import {
+  initializeActiveTeamProfile,
+  observeActiveTeamSession
+} from '../orca-profiles/cloud-auth/active-team-capabilities'
+import { LarkCredentialStore } from './lark-credential-store'
 import { installLarkHost } from './lark-host-install'
+import { LarkWsManager } from './lark-ws-manager'
 
 const requireFromHere = createRequire(import.meta.url)
 
@@ -207,8 +216,29 @@ describe('installLarkHost (switch OFF dark & free)', () => {
     }
   })
 
-  it('does not publish a stale instance if toggled OFF->ON mid-start (P1 #12)', async () => {
-    let enabled = true
+  it('does not publish a stale instance if toggled OFF->ON mid-start (Item K / P1 #12)', async () => {
+    const savedEnv = process.env.ORCA_TEST_LARK_CONNECTOR
+    delete process.env.ORCA_TEST_LARK_CONNECTOR
+    const identity = {
+      userId: 'user_toggle',
+      cloudProfileId: 'cloud_toggle',
+      email: 'toggle@example.test',
+      linkedAt: 1
+    }
+    const profile = { ...createDefaultLocalOrcaProfile(1), cloud: identity }
+    const setSwitch = async (on: boolean) => {
+      observeActiveTeamSession('/orca-toggle', profile.id, {
+        accessToken: 'a',
+        refreshToken: 'r',
+        expiresAt: 2,
+        identity,
+        capabilities: { flags: { [ORCA_CLOUD_LARK_CONNECTOR_FLAG]: on }, refreshedAt: 1 }
+      })
+      await Promise.resolve()
+    }
+    initializeActiveTeamProfile('/orca-toggle', profile)
+    await setSwitch(true)
+
     let releaseFirst!: () => void
     const firstGate = new Promise<void>((resolve) => {
       releaseFirst = resolve
@@ -227,7 +257,7 @@ describe('installLarkHost (switch OFF dark & free)', () => {
         stoppedInstances.push(this.id)
       }
     }
-    const published: (InstanceType<typeof LarkHostService> | null)[] = []
+    const published: (InstanceType<typeof ToggleService> | null)[] = []
     const installed = installLarkHost({
       deps: {
         userDataPath: '/unused',
@@ -235,16 +265,116 @@ describe('installLarkHost (switch OFF dark & free)', () => {
         seam: () => null,
         host: () => ({})
       },
-      onInstance: (service) => published.push(service),
-      isEnabled: () => enabled,
+      onInstance: (service) => published.push(service instanceof ToggleService ? service : null),
       loadService: async () => ({ LarkHostService: ToggleService })
     })
-    await vi.waitFor(() => expect(startCount).toBe(1))
-    // Disable before first start finishes -> first instance must be stopped and unpublished.
-    enabled = false
-    releaseFirst()
-    await vi.waitFor(() => expect(stoppedInstances).toContain(1))
-    expect(published.at(-1)).toBeNull()
-    installed.stop()
+    try {
+      await vi.waitFor(() => expect(startCount).toBe(1))
+      // Toggle OFF -> ON while start #1 is still suspended!
+      await setSwitch(false)
+      await setSwitch(true)
+      // Start #2 completes immediately and publishes instance #2.
+      await vi.waitFor(() => expect(startCount).toBe(2))
+      await vi.waitFor(() => expect(published.at(-1)?.id).toBe(2))
+
+      // Now start #1 resolves late: it MUST stop itself and NEVER overwrite instance #2!
+      releaseFirst()
+      await vi.waitFor(() => expect(stoppedInstances).toContain(1))
+      expect(published.at(-1)?.id).toBe(2)
+    } finally {
+      installed.stop()
+      observeActiveTeamSession('/orca-toggle', profile.id, undefined)
+      if (savedEnv !== undefined) {
+        process.env.ORCA_TEST_LARK_CONNECTOR = savedEnv
+      }
+    }
+  })
+
+  it('Item K: real LarkCredentialStore + LarkHostService + installLarkHost recovers automatically after transient non-ENOENT read error (#12)', async () => {
+    setSecretStore({
+      isEncryptionAvailable: () => true,
+      describeProtectionGap: () => null,
+      encryptString: (plain) => Buffer.from(`enc:${plain}`, 'utf8'),
+      decryptString: (cipher) => {
+        const text = cipher.toString('utf8')
+        if (!text.startsWith('enc:')) {
+          throw new Error('corrupt')
+        }
+        return text.slice(4)
+      }
+    })
+    const dir = mkdtempSync(join(tmpdir(), 'lark-cred-recover-'))
+    dirs.push(dir)
+    const credPath = join(dir, 'apps.enc')
+    // Start with a directory at apps.enc -> real readFile throws EISDIR (non-ENOENT)!
+    mkdirSync(credPath, { recursive: true })
+    const store = new LarkCredentialStore(credPath)
+    const connectSpy = vi.spyOn(LarkWsManager.prototype, 'connectApp').mockResolvedValue(true)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const connected: unknown[] = []
+    const installed = installLarkHost({
+      deps: {
+        userDataPath: dir,
+        credentialStore: store,
+        getBots: () => [
+          {
+            id: 'bot-1',
+            name: 'OpsBot',
+            hostId: 'local',
+            folder: 'ops',
+            folderWorkspaceId: 'folder-1',
+            agent: 'codex',
+            avatar: null,
+            paused: false,
+            notifications: { needsPermission: true, taskComplete: true, couldNotFinish: true },
+            members: [],
+            slack: null,
+            linear: null,
+            github: null,
+            chatSessionId: null,
+            createdAt: 1,
+            updatedAt: 1,
+            larkApps: [{ appId: 'cli_aabbccddeeff0011', region: 'feishu' }]
+          }
+        ],
+        seam: () => null,
+        host: () => ({})
+      },
+      onInstance: (service) => {
+        if (service) {
+          connected.push(service)
+        }
+      },
+      isEnabled: () => true,
+      retryDelaysMs: [25, 25, 25]
+    })
+
+    try {
+      // Wait for first attempt to fail on EISDIR (no apps connected yet).
+      await vi.waitFor(() => expect(connected.length).toBeGreaterThanOrEqual(1))
+      expect(connectSpy).not.toHaveBeenCalled()
+
+      // Now repair storage (remove conflicting directory and write valid credential) — NO new RPC!
+      rmSync(credPath, { recursive: true, force: true })
+      await store.saveApp({
+        appId: 'cli_aabbccddeeff0011',
+        appSecret: 'sec_recovered',
+        region: 'feishu',
+        botId: 'bot-1'
+      })
+
+      // Bounded backoff retry automatically recovers and connects the app without any new RPC!
+      await vi.waitFor(
+        () =>
+          expect(connectSpy).toHaveBeenCalledWith(
+            expect.objectContaining({ appId: 'cli_aabbccddeeff0011' })
+          ),
+        { timeout: 2_000 }
+      )
+    } finally {
+      installed.stop()
+      vi.restoreAllMocks()
+    }
   })
 })

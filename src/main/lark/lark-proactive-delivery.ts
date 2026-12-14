@@ -6,14 +6,16 @@ import type { LarkWorkerDispatchContext } from './lark-cli-caller'
 import {
   clearLarkPartialDeliveriesForTests,
   deliverLarkTextPart,
-  getOrCreateLarkPartialDelivery
+  getOrCreateLarkPartialDelivery,
+  hashLarkDeliveryPayload
 } from './lark-delivery-ledger'
 import type { LarkHostService } from './lark-host-service'
 import {
   postLarkOutboundMessage,
+  postUploadedOutboundFiles,
   prepareOutboundFiles,
   toLarkLowLevelDestination,
-  uploadAndPostOutboundFiles,
+  uploadPreparedOutboundFiles,
   type LarkOutboundFileBytes,
   type LarkOutboundUploadedFile
 } from './lark-outbound-files'
@@ -36,6 +38,7 @@ export { clearLarkPartialDeliveriesForTests }
 export {
   LARK_OUTBOUND_MAX_FILE_BYTES,
   LARK_OUTBOUND_MAX_IMAGE_BYTES,
+  LARK_OUTBOUND_MAX_TOTAL_BYTES,
   type LarkOutboundFileBytes,
   type LarkOutboundUploadedFile
 } from './lark-outbound-files'
@@ -46,6 +49,7 @@ export type LarkProactiveSendResult = {
   target: string
   receiveIdType: 'open_id' | 'chat_id' | 'reply'
   receiveId: string
+  threadId?: string
   messageIds: string[]
   uploadedFiles: LarkOutboundUploadedFile[]
   truncatedToReplyMd?: boolean
@@ -77,25 +81,41 @@ export async function deliverLarkPayload(input: {
   })
   const dest = toLarkLowLevelDestination(input.destination, input.replyTo)
   const destKey =
-    dest.kind === 'reply' ? `reply:${dest.messageId}` : `${dest.receiveIdType}:${dest.receiveId}`
+    dest.kind === 'reply'
+      ? `reply:${dest.messageId}:${dest.replyInThread ? 'thread' : 'chat'}`
+      : `${dest.receiveIdType}:${dest.receiveId}`
+  const mode = input.mode ?? 'card'
+  const contentHash = hashLarkDeliveryPayload({
+    mode,
+    title: input.title,
+    trimmedText,
+    files: preparedFiles
+  })
   const ledger = input.replyId
-    ? getOrCreateLarkPartialDelivery(`${input.appId}:${destKey}:${input.replyId}`)
+    ? getOrCreateLarkPartialDelivery(`${input.appId}:${input.replyId}`, { destKey, contentHash })
     : undefined
+
+  // Complete all attachment uploads (with spec downgrade) BEFORE posting the first visible text card.
+  const uploadedRefs = await uploadPreparedOutboundFiles({
+    client: input.client,
+    files: preparedFiles,
+    alreadyUploaded: ledger?.uploadedAttachments,
+    alreadyDelivered: ledger?.attachments
+  })
 
   const { messageIds, truncatedToReplyMd } = await deliverLarkTextPart({
     client: input.client,
     dest,
     botName: input.botName,
     trimmedText,
-    mode: input.mode,
+    mode,
     title: input.title,
     replyId: input.replyId,
     ledger
   })
 
-  const uploadedFiles = await uploadAndPostOutboundFiles({
-    client: input.client,
-    files: preparedFiles,
+  const uploadedFiles = await postUploadedOutboundFiles({
+    uploaded: uploadedRefs,
     replyId: input.replyId,
     alreadyDelivered: ledger?.attachments,
     post: (msgType, content, uuid) =>
@@ -112,6 +132,7 @@ export async function deliverLarkPayload(input: {
     target: input.destination.label,
     receiveIdType: input.replyTo ? 'reply' : input.destination.receiveIdType,
     receiveId: input.replyTo ?? input.destination.receiveId,
+    ...(input.destination.kind === 'thread' ? { threadId: input.destination.threadId } : {}),
     messageIds,
     uploadedFiles,
     ...(truncatedToReplyMd ? { truncatedToReplyMd: true } : {})
@@ -125,6 +146,8 @@ export type LarkProactiveSendInput = {
   appId?: string
   text?: string
   files?: readonly LarkOutboundFileBytes[]
+  /** Deferred materializer invoked strictly AFTER session and destination authorization succeed. */
+  loadFiles?: () => Promise<readonly LarkOutboundFileBytes[]>
   filePaths?: readonly string[]
   allowedFileRoots?: readonly string[]
   mode?: 'card' | 'plain'
@@ -186,13 +209,14 @@ export async function deliverLarkProactive(
         enforceWhitelist,
         sessionContext
       })
+  const materializedFiles = input.loadFiles ? await input.loadFiles() : input.files
   return deliverLarkPayload({
     client,
     appId: app.appId,
     botName: input.bot.name,
     destination,
     text: input.text,
-    files: input.files,
+    files: materializedFiles,
     filePaths: input.filePaths,
     allowedFileRoots: input.allowedFileRoots,
     mode: input.mode ?? 'card',
@@ -224,23 +248,35 @@ export async function deliverAutomationToLark(
     }
   }
   const configuredApps = bot.larkApps !== undefined ? botLarkApps(bot) : null
-  if (
-    configuredApps &&
-    configuredApps.length > 0 &&
-    parsed.appId &&
-    !configuredApps.some((entry) => entry.appId === parsed.appId)
-  ) {
-    return {
-      ok: false,
-      error: `Feishu / Lark app "${parsed.appId}" is no longer bound to bot "${bot.name}".`
+  let effectiveAppId = parsed.appId
+  if (parsed.appId) {
+    if (configuredApps !== null && !configuredApps.some((entry) => entry.appId === parsed.appId)) {
+      return {
+        ok: false,
+        error: `Feishu / Lark app "${parsed.appId}" is no longer bound to bot "${bot.name}".`
+      }
     }
+  } else if (configuredApps !== null) {
+    if (configuredApps.length === 0) {
+      return {
+        ok: false,
+        error: `Bot "${bot.name}" has no bound Feishu / Lark app for unqualified target "${parsed.target}".`
+      }
+    }
+    if (configuredApps.length > 1) {
+      return {
+        ok: false,
+        error: `Bot "${bot.name}" has multiple Feishu / Lark apps; update this automation target to <appId>:${parsed.target}.`
+      }
+    }
+    effectiveAppId = configuredApps[0]!.appId
   }
   try {
     await deliverLarkProactive({
       host,
       bot,
       target: parsed.target,
-      appId: parsed.appId,
+      appId: effectiveAppId,
       text,
       mode: 'card',
       title: automationName,

@@ -204,17 +204,11 @@ describe('deliverLarkProactive', () => {
       })
     )
 
-    // Thread reply falls back from reply_in_thread=true to false on 4xx rejection.
-    client.replyMessage
-      .mockRejectedValueOnce(
-        new LarkApiError({
-          path: '/open-apis/im/v1/messages/om_root_1/reply',
-          httpStatus: 400,
-          code: 230001,
-          apiMessage: 'no thread'
-        })
-      )
-      .mockResolvedValueOnce({ messageId: 'om_thread_fallback' })
+    // Explicit thread target enforces reply_in_thread=true and refuses (never downgrades to main chat) on 4xx rejection.
+    client.replyMessage.mockResolvedValueOnce({
+      messageId: 'om_thread_ok',
+      threadId: 'omt_thread_1'
+    })
     const threadRes = await deliverLarkProactive({
       runtime,
       host,
@@ -224,14 +218,35 @@ describe('deliverLarkProactive', () => {
       callerSessionId: 'sess-1',
       readTurn
     })
-    expect(threadRes.messageIds).toEqual(['om_thread_fallback'])
-    expect(client.replyMessage).toHaveBeenNthCalledWith(
-      1,
+    expect(threadRes.messageIds).toEqual(['om_thread_ok'])
+    expect(threadRes.threadId).toBe('omt_thread_1')
+    expect(client.replyMessage).toHaveBeenLastCalledWith(
       expect.objectContaining({ messageId: 'om_root_1', replyInThread: true })
     )
-    expect(client.replyMessage).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ messageId: 'om_root_1', replyInThread: false })
+
+    client.replyMessage.mockClear()
+    client.replyMessage.mockRejectedValueOnce(
+      new LarkApiError({
+        path: '/open-apis/im/v1/messages/om_root_1/reply',
+        httpStatus: 400,
+        code: 230001,
+        apiMessage: 'no thread'
+      })
+    )
+    await expect(
+      deliverLarkProactive({
+        runtime,
+        host,
+        bot,
+        target: 'omt_thread_1',
+        text: 'Thread strict fail',
+        callerSessionId: 'sess-1',
+        readTurn
+      })
+    ).rejects.toThrow(/no thread/i)
+    expect(client.replyMessage).toHaveBeenCalledTimes(1)
+    expect(client.replyMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'om_root_1', replyInThread: true })
     )
 
     await deliverLarkProactive({

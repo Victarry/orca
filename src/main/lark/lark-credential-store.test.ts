@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -238,5 +246,15 @@ describe('LarkCredentialStore', () => {
     } finally {
       service.stop()
     }
+  })
+
+  it('Item K: propagates non-ENOENT storage read errors instead of treating them as empty app list (#12)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lark-cred-err-'))
+    dirs.push(dir)
+    // Create a directory at the apps.enc path so readFile fails with EISDIR (non-ENOENT).
+    const badPath = join(dir, 'apps.enc')
+    mkdirSync(badPath, { recursive: true })
+    const store = new LarkCredentialStore(badPath)
+    await expect(store.listApps()).rejects.toMatchObject({ code: 'EISDIR' })
   })
 })

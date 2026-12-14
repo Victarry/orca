@@ -13,6 +13,7 @@ import {
   ORCA_AGENT_SESSION_ID_ENV,
   ORCA_AGENT_SESSION_SPAWN_TOKEN_ENV
 } from '../../../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
+import { ORCA_AGENT_SESSION_CALLER_TOKEN_ENV } from '../../../../shared/agent-session/lifecycle/launch/agent-session-caller-token-env'
 import {
   ORCA_SCRUB_SAFE_LAUNCH_ENV,
   ORCA_SCRUB_SAFE_PANE_ENV
@@ -27,6 +28,7 @@ import { prependOrcaCliDirToChildPath } from '../../../cli/launchers/orca-cli-ch
 import { AGENT_HOOK_RUNTIME_ENV_KEYS } from '../../../ipc/pty/host-env/spawn-env-keys'
 import { REMOTE_RUNTIME_SELECTOR_ENV_KEYS } from '../../../ipc/pty/host-env/inherited-orca-identity-env'
 import { resolveStructuredWorkerIdentityForSession } from '../../orchestration/terminal-authority/structured-sessions/structured-worker-authority'
+import { issueSessionCallerToken } from './session-caller-tokens'
 import { LAYOUT_OWNER_ENV_KEYS } from '../../../../shared/workspace-layout/layout-owner-startup'
 
 /** Substituted by the dark builds (config/dark-build-switches.cjs); undeclared elsewhere. */
@@ -109,6 +111,7 @@ function childIdentity(
   const named: Record<string, string> = {
     ...(identity ? { ORCA_TERMINAL_HANDLE: identity.handle } : {}),
     [ORCA_AGENT_SESSION_ID_ENV]: sessionId,
+    [ORCA_AGENT_SESSION_CALLER_TOKEN_ENV]: issueSessionCallerToken(sessionId),
     [ORCA_STRUCTURED_SESSION_ENV]: '1'
   }
   const env = { ...childEnv, ...named }
@@ -151,10 +154,11 @@ export function withoutCallerIdentity(
   env: Readonly<Record<string, string>>,
   envToDelete: readonly string[]
 ): { env: Record<string, string>; envToDelete: string[] } {
+  const identityKeys = [...CALLER_IDENTITY_ENV, ORCA_AGENT_SESSION_CALLER_TOKEN_ENV]
   const kept = Object.fromEntries(
-    Object.entries(env).filter(([key]) => !CALLER_IDENTITY_ENV.includes(key))
+    Object.entries(env).filter(([key]) => !identityKeys.includes(key))
   )
-  return { env: kept, envToDelete: [...new Set([...envToDelete, ...CALLER_IDENTITY_ENV])] }
+  return { env: kept, envToDelete: [...new Set([...envToDelete, ...identityKeys])] }
 }
 
 /** A chat's seal with no caller, for a shared tool process that a non-chat spawn may start: it keeps

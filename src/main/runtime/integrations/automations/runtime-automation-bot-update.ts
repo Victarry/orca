@@ -17,7 +17,7 @@ import type {
   RuntimeAutomationCreateInput,
   RuntimeAutomationUpdateInput
 } from './runtime-automation-run-context'
-import type { Bot } from '../../../../shared/bot-types'
+import { botLarkApps, type Bot } from '../../../../shared/bot-types'
 import {
   assertBotHearsEventTriggers,
   assertNoBotOwnedSettings,
@@ -64,7 +64,13 @@ export async function botAutomationCreateRules(
   const rules = bot ? await withTriggerPeople(lookups.triggerPeople(bot), input.on) : input.on
   const inChat = await withCheckedBotChat(input.bot, bot, lookups.botChat)
   const placed = bot
-    ? await withPatchPlaceRefs(lookups.placeRefs(), bot.id, { on: rules, bot: inChat })
+    ? await withPatchPlaceRefs(
+        lookups.placeRefs(),
+        bot.id,
+        { on: rules, bot: inChat },
+        undefined,
+        botLarkApps(bot).map((entry) => entry.appId)
+      )
     : {}
   return { on: placed.on ?? rules, bot: placed.bot ?? inChat }
 }
@@ -105,6 +111,12 @@ export async function patchBotAutomationUpdate(
   }
   Object.assign(
     patch,
-    await withPatchPlaceRefs(lookups.placeRefs(), current.bot.botId, patch, current)
+    await withPatchPlaceRefs(
+      lookups.placeRefs(),
+      current.bot.botId,
+      patch,
+      current,
+      bot ? botLarkApps(bot).map((entry) => entry.appId) : undefined
+    )
   )
 }

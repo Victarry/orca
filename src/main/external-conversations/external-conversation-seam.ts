@@ -13,13 +13,13 @@ import {
 import { answerConversation } from './external-conversation-answer'
 import { chatPromptFacts } from './external-conversation-chat-prompts'
 import { botChatFor } from './external-conversation-bots'
-import {
-  ChatDeliveries,
-  linkedChat,
-  type LinkableChat
-} from './external-conversation-chat-delivery'
+import { ChatDeliveries, type LinkableChat } from './external-conversation-chat-delivery'
 import { cancelConversation } from './external-conversation-cancel'
-import { resumeRefusal } from './external-conversation-resume'
+import {
+  commitDeliveryToChat,
+  commitLinkedDelivery,
+  rememberLinkedConversation
+} from './external-conversation-delivery-commit'
 import { ConversationChain, type QueuedWork } from './external-conversation-chain'
 import { GoneChats } from './external-conversation-gone-chats'
 import { ConversationEvents, type ConversationWatchListener } from './external-conversation-events'
@@ -41,6 +41,8 @@ import {
 import { writeChatLink } from './external-conversation-link-writes'
 import {
   conversationId,
+  effectiveDeliverySignal,
+  isDeliveryCancelled,
   type ConnectorMessage,
   type ConnectorStartInput,
   refused,
@@ -49,8 +51,7 @@ import {
   type Delivery
 } from './external-conversation-types'
 
-import { fetchAskerImages } from './connector-asker-images'
-import { recordAdmittedTurn, recordLastTurn } from './external-conversation-last-turn'
+import { recordAdmittedTurn } from './external-conversation-last-turn'
 export type { ExternalConversationSeamDeps } from './external-conversation-host'
 
 /** One enabled period: disabling settles queued work and aborts running work at its next boundary. */
@@ -202,13 +203,27 @@ export class ExternalConversationSeam {
       [agent, target, prompt],
       () =>
         this.chain.enqueue(conversationId(key), async (signal) => {
+          const effective = effectiveDeliverySignal(signal, message.signal)
+          if (isDeliveryCancelled(effective, message.beforeCommit)) {
+            return refused('conversation_cancelled')
+          }
           if (!isBotAgent(agent)) {
             return refused('unsupported_agent')
           }
           const chat = await botChatFor(this.deps.store, host.bots, key, target, message)
+          if (isDeliveryCancelled(effective, message.beforeCommit)) {
+            return refused('conversation_cancelled')
+          }
           return 'outcome' in chat
             ? chat
-            : this.deliverToChat(host, key, chat, { ...message, text: prompt, deliveryId }, signal)
+            : commitDeliveryToChat(
+                this.commitContext(),
+                host,
+                key,
+                chat,
+                { ...message, text: prompt, deliveryId },
+                effective
+              )
         })
     )
     return { conversation: key, initial }
@@ -227,11 +242,22 @@ export class ExternalConversationSeam {
         this.linked.set(id, { key, worktreeId: queued.workspace.worktreeId })
       }
       return this.chain.enqueue(id, async (signal) => {
+        const effective = effectiveDeliverySignal(signal, message.signal)
+        if (isDeliveryCancelled(effective, message.beforeCommit)) {
+          return refused('conversation_cancelled')
+        }
         const linked = findLink(this.deps.store, key)
         if (!linked) {
           throw new Error('external_conversation_not_found')
         }
-        const delivered = await this.deliver(host, key, linked, { ...message, deliveryId }, signal)
+        const delivered = await commitLinkedDelivery(
+          this.commitContext(),
+          host,
+          key,
+          linked,
+          { ...message, deliveryId },
+          effective
+        )
         return this.goneChats.settle(key, delivered)
       })
     })
@@ -296,48 +322,12 @@ export class ExternalConversationSeam {
     this.deps.onLinked?.()
   }
 
-  private async deliverToChat(
-    host: ExternalConversationHost,
-    key: ConversationKey,
-    chat: LinkableChat,
-    message: ConnectorMessage & { deliveryId: string },
-    signal: AbortSignal
-  ): Promise<Delivery> {
-    this.linked.set(conversationId(key), { key, worktreeId: chat.worktreeId })
-    // A bot's request (and any carried follow-ups) may list images; they go with its words.
-    const images = await fetchAskerImages(this.deps.askerImages, chat, key, message, signal)
-    const delivered = await this.chatDeliveries.deliver(host.chat, key, chat, {
-      ...message,
-      signal,
-      ...(images.length > 0 ? { images } : {})
-    })
-    // Its outbox row may have committed even when the send was then rejected: watch from now on.
-    if (message.reply) {
-      this.deps.replyAdmitted?.(chat.sessionId)
+  private commitContext() {
+    return {
+      deps: this.deps,
+      chatDeliveries: this.chatDeliveries,
+      rememberLinked: (key: ConversationKey, worktreeId: string) =>
+        rememberLinkedConversation(this.linked, key, worktreeId)
     }
-    // A new conversation's link is written only once its chat took the message, after admission.
-    if (delivered.outcome !== 'refused') {
-      recordLastTurn(this.deps, key, 'conversation', {
-        worktreeId: chat.worktreeId,
-        sshHostId: null
-      })
-    }
-    return delivered
-  }
-
-  private async deliver(
-    host: ExternalConversationHost,
-    key: ConversationKey,
-    { workspace, link }: LinkedConversation,
-    message: ConnectorMessage & { deliveryId: string },
-    signal: AbortSignal
-  ): Promise<Delivery> {
-    const chat = link.bot
-      ? await botChatFor(this.deps.store, host.bots, key, link.bot, message)
-      : linkedChat(workspace.worktreeId, link)
-    return 'outcome' in chat
-      ? chat
-      : ((await resumeRefusal(message, host.chat, chat.sessionId, { workspace, link })) ??
-          this.deliverToChat(host, key, chat, message, signal))
   }
 }

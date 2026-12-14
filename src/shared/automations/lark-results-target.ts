@@ -36,3 +36,62 @@ export function parseLarkAutomationTarget(raw: string): ParsedLarkAutomationTarg
 export function isValidLarkAutomationTarget(raw: string): boolean {
   return parseLarkAutomationTarget(raw) !== null
 }
+
+/**
+ * Resolves and freezes a Feishu/Lark automation target to an explicit `<appId>:<target>` at save time.
+ * Under a single bound App A, bare `owner` / `oc_...` is persisted as `cli_A:owner` / `cli_A:oc_...`
+ * so later unbinding App A and binding App B never silently reroutes scheduled deliveries.
+ */
+export function qualifyLarkAutomationTarget(
+  raw: string,
+  boundAppIds: readonly string[]
+): ParsedLarkAutomationTarget {
+  const parsed = parseLarkAutomationTarget(raw)
+  if (!parsed) {
+    throw new Error(
+      'Results go to Feishu / Lark by owner, oc_<chatId>, <appId>:owner, or <appId>:oc_<chatId>.'
+    )
+  }
+  if (parsed.appId) {
+    if (boundAppIds.length > 0 && !boundAppIds.includes(parsed.appId)) {
+      throw new Error(`Feishu / Lark app "${parsed.appId}" is not bound to this bot.`)
+    }
+    return parsed
+  }
+  if (boundAppIds.length === 1) {
+    const appId = boundAppIds[0]!
+    return { appId, target: parsed.target, normalized: `${appId}:${parsed.target}` }
+  }
+  if (boundAppIds.length === 0) {
+    throw new Error(
+      'This bot has no connected Feishu / Lark app; connect an app before saving a Feishu / Lark automation target.'
+    )
+  }
+  throw new Error(
+    `Bot has multiple Feishu / Lark apps (${boundAppIds.join(', ')}). Specify <appId>:${parsed.target}.`
+  )
+}
+
+/** Normalizes and freezes a `resultsTo.lark` value during automation create/update persistence. */
+export function resolveSavedLarkAutomationTarget(
+  nextRaw: string,
+  savedLarkRaw: string | undefined,
+  boundAppIds: readonly string[] | undefined
+): string {
+  const parsed = parseLarkAutomationTarget(nextRaw)
+  if (!parsed) {
+    throw new Error(
+      'Results go to Feishu / Lark by owner, oc_<chatId>, <appId>:owner, or <appId>:oc_<chatId>.'
+    )
+  }
+  if (boundAppIds === undefined) {
+    return parsed.normalized
+  }
+  const unchangedSaved =
+    savedLarkRaw !== undefined &&
+    parseLarkAutomationTarget(savedLarkRaw)?.normalized === parsed.normalized
+  if (unchangedSaved && parsed.appId) {
+    return parsed.normalized
+  }
+  return qualifyLarkAutomationTarget(nextRaw, boundAppIds).normalized
+}

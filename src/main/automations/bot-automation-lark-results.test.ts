@@ -21,6 +21,7 @@ import { deliverAutomationToLark } from '../lark/lark-proactive-delivery'
 import type { LarkAppRuntimeState, LarkHostService } from '../lark/lark-host-service'
 import type { LarkRestClient } from '../lark/lark-rest-client'
 import { LarkStateStore } from '../lark/lark-state-store'
+import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { RpcContext } from '../runtime/rpc/core'
 import { withPlaceRefs } from './bot-automation-place-refs'
 import { migrateBotAutomationPlaces } from './bot-automation-ref-migration'
@@ -396,6 +397,306 @@ describe('automations --results-to lark:<target>', () => {
         larkTarget: 'owner'
       })
     ).resolves.toBeUndefined()
+  })
+
+  it('Item F: blocks interleaved concurrent automation.update, propagates showAutomation errors, and guards webhooks.pause/delete', async () => {
+    const { AUTOMATION_METHODS } = await import('../runtime/rpc/methods/automations/automations')
+    const { WEBHOOK_METHODS } = await import('../runtime/rpc/methods/webhooks')
+    const { RuntimeAutomationController } =
+      await import('../runtime/integrations/automations/runtime-automation-controller')
+    const { assertBotPlacesUnchanged } = await import('./bot-automation-place-refs')
+
+    const SESSION = '55555555-5555-4555-8555-555555555555'
+    const sessionTabs = await import('../bots/bot-session-tabs')
+    vi.spyOn(sessionTabs, 'botOfSession').mockReturnValue(BOT)
+
+    const updateMethod = AUTOMATION_METHODS.find((m) => m.name === 'automation.update')!
+    const pauseHookMethod = WEBHOOK_METHODS.find((m) => m.name === 'webhooks.pause')!
+    const deleteHookMethod = WEBHOOK_METHODS.find((m) => m.name === 'webhooks.delete')!
+
+    // 1. Interleaved concurrent edit: non-owner snapshots plain automation (no Lark resultsTo),
+    // owner concurrently switches resultsTo to Lark -> write boundary rejects via unchangedSince!
+    const initialAutomation = {
+      id: 'auto-race-1',
+      name: 'Daily Brief',
+      prompt: 'old prompt',
+      enabled: true,
+      on: [],
+      bot: { botId: BOT.id, runsIn: 'chat' as const, resultsTo: 'chat' as const }
+    }
+    const mutatedByOwner = {
+      ...initialAutomation,
+      bot: {
+        botId: BOT.id,
+        runsIn: 'chat' as const,
+        resultsTo: { kind: 'lark' as const, lark: 'cli_aabbccddeeff0011:owner' }
+      }
+    }
+    expect(() =>
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal Automation stub for unchangedSince comparison.
+      assertBotPlacesUnchanged(mutatedByOwner as never, {
+        on: initialAutomation.on,
+        bot: initialAutomation.bot
+      })
+    ).toThrow(/automation_changed|changed/i)
+
+    // Verify automation.update passes unchangedSince snapshot from showAutomation into runtime.updateAutomation,
+    // and NEVER swallows showAutomation failures!
+    const updateAutomationSpy = vi.fn(async (_id, _updates, opts) => {
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal Automation stub for unchangedSince comparison.
+      assertBotPlacesUnchanged(mutatedByOwner as never, opts?.unchangedSince)
+      return mutatedByOwner
+    })
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal RPC context for concurrent race test.
+    const raceCtx = {
+      runtime: {
+        bots: { enabled: () => true, list: () => [BOT] },
+        lookAround: { botOfLook: () => null, botOfTidyUp: () => null },
+        showAutomation: vi.fn(() => initialAutomation),
+        automationOwnerPrecondition: () => null,
+        updateAutomation: updateAutomationSpy,
+        getOrchestrationDb: () => ({ getActiveDispatchForIdentity: () => undefined })
+      },
+      orchestrationCaller: {
+        address: `orca_session_id:${SESSION}`,
+        terminalHandle: null,
+        paneKey: null,
+        orcaSessionId: SESSION,
+        sessionId: SESSION,
+        workspaceId: 'folder:fw-ops'
+      }
+    } as unknown as RpcContext
+
+    await expect(
+      updateMethod.handler(
+        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: valid AutomationUpdate payload for RPC handler test.
+        {
+          id: 'auto-race-1',
+          callerSessionId: SESSION,
+          updates: { prompt: 'injected prompt' }
+        } as never,
+        raceCtx
+      )
+    ).rejects.toThrow(/changed/i)
+    expect(updateAutomationSpy).toHaveBeenCalledWith(
+      'auto-race-1',
+      { prompt: 'injected prompt' },
+      expect.objectContaining({
+        unchangedSince: { on: initialAutomation.on, bot: initialAutomation.bot }
+      })
+    )
+
+    // 2. showAutomation error is propagated (never swallowed).
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal RPC context overriding showAutomation.
+    const brokenShowCtx = {
+      ...raceCtx,
+      runtime: {
+        ...raceCtx.runtime,
+        showAutomation: vi.fn(() => {
+          throw new Error('automation_not_found')
+        })
+      }
+    } as unknown as RpcContext
+    await expect(
+      updateMethod.handler(
+        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: valid AutomationUpdate payload for missing-automation test.
+        { id: 'missing-auto', callerSessionId: SESSION, updates: { prompt: 'hi' } } as never,
+        brokenShowCtx
+      )
+    ).rejects.toThrow(/automation_not_found/i)
+
+    // 3. Non-owner calling webhooks.pause (unpause/resume) or webhooks.delete on a Lark-targeted automation -> refused!
+    const botRecipient =
+      await import('../runtime/rpc/methods/orchestration/messaging/bot-recipient')
+    vi.spyOn(botRecipient, 'readBotTurn').mockResolvedValue({
+      turn: {
+        rootItemId: 'r1',
+        askers: [
+          {
+            kind: 'person',
+            source: 'lark',
+            userId: 'ou_member',
+            workspaceId: 'cli_aabbccddeeff0011',
+            role: 'member'
+          }
+        ],
+        askedBy: [],
+        request: null,
+        actingOnRequestId: null,
+        requestIds: [],
+        wokenAt: null
+      },
+      conversation: null,
+      actsFor: [
+        {
+          kind: 'person',
+          source: 'lark',
+          userId: 'ou_member',
+          workspaceId: 'cli_aabbccddeeff0011',
+          role: 'member'
+        }
+      ],
+      triggeredBy: null
+    })
+    const webhookUpdateSpy = vi.fn()
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal webhook RPC context.
+    const webhookNonOwnerCtx = {
+      runtime: {
+        bots: { enabled: () => true, list: () => [BOT] },
+        lookAround: { botOfLook: () => null, botOfTidyUp: () => null },
+        getOrchestrationDb: () => ({ getActiveDispatchForIdentity: () => undefined }),
+        getWebhooks: () => ({
+          automationOf: () => mutatedByOwner,
+          lifecyclePending: async () => false
+        }),
+        updateAutomation: webhookUpdateSpy
+      },
+      orchestrationCaller: {
+        address: `orca_session_id:${SESSION}`,
+        terminalHandle: null,
+        paneKey: null,
+        orcaSessionId: SESSION,
+        sessionId: SESSION,
+        workspaceId: 'folder:fw-ops'
+      }
+    } as unknown as RpcContext
+
+    await expect(
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: valid WebhookPause payload for RPC handler test.
+      pauseHookMethod.handler({ hookId: 'hook-1', paused: false } as never, webhookNonOwnerCtx)
+    ).rejects.toThrow(/external or non-owner/i)
+    await expect(
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: valid WebhookDelete payload for RPC handler test.
+      deleteHookMethod.handler({ hookId: 'hook-1' } as never, webhookNonOwnerCtx)
+    ).rejects.toThrow(/external or non-owner/i)
+    expect(webhookUpdateSpy).not.toHaveBeenCalled()
+    expect(RuntimeAutomationController).toBeDefined()
+  })
+
+  it('Item G: freezes sole bound App ID on save and stops scheduled delivery if App A is unbound and replaced by App B', async () => {
+    const { qualifyLarkAutomationTarget, resolveSavedLarkAutomationTarget } =
+      await import('../../shared/automations/lark-results-target')
+    const { deliverAutomationToLark } = await import('../lark/lark-proactive-delivery')
+
+    const APP_A = 'cli_aaaaaaaaaaaaaaaa'
+    const APP_B = 'cli_bbbbbbbbbbbbbbbb'
+
+    // 1. Saving bare `owner` or `oc_group_1` under sole bound App A freezes to `<APP_A>:...`!
+    expect(qualifyLarkAutomationTarget('owner', [APP_A]).normalized).toBe(`${APP_A}:owner`)
+    expect(qualifyLarkAutomationTarget('oc_group_1', [APP_A]).normalized).toBe(
+      `${APP_A}:oc_group_1`
+    )
+    // Ambiguous (0 or >1 bound apps) bare target is refused at save time!
+    expect(() => qualifyLarkAutomationTarget('owner', [])).toThrow(/no connected Feishu/i)
+    expect(() => qualifyLarkAutomationTarget('owner', [APP_A, APP_B])).toThrow(/multiple/i)
+    // Unchanged already-saved target is preserved on unrelated edits; new target must qualify.
+    expect(resolveSavedLarkAutomationTarget(`${APP_A}:owner`, `${APP_A}:owner`, [APP_B])).toBe(
+      `${APP_A}:owner`
+    )
+
+    // 2. Unbind App A and bind sole App B -> saved `cli_aaaa...:owner` REFUSES and NEVER leaks to App B!
+    process.env.ORCA_TEST_LARK_CONNECTOR = '1'
+    const botWithOnlyAppB: Bot = {
+      ...BOT,
+      larkApps: [{ appId: APP_B, region: 'feishu' }]
+    }
+    const sendMessageB = vi.fn(async () => ({ messageId: 'om_leaked' }))
+    const hostWithAppB = {
+      listAppStates: vi.fn(async () => [
+        {
+          appId: APP_B,
+          region: 'feishu',
+          botId: botWithOnlyAppB.id,
+          ownerOpenId: 'ou_person_B',
+          wsState: 'connected',
+          wsHistory: [],
+          apiErrors: []
+        }
+      ]),
+      getRestClient: vi.fn(() => ({ sendMessage: sendMessageB })),
+      stateStore: {
+        findThread: () => null,
+        listThreadsForApp: () => [],
+        getMessage: () => null,
+        hasAuthorizedDmMember: () => false
+      }
+    }
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal runtime stub for offline delivery.
+    const runtimeWithAppB = {
+      bots: { enabled: () => true, list: () => [botWithOnlyAppB] },
+      larkHost: hostWithAppB,
+      ensureLarkHost: async () => hostWithAppB
+    } as unknown as OrcaRuntimeService
+
+    const stopped = await deliverAutomationToLark(
+      runtimeWithAppB,
+      botWithOnlyAppB,
+      `${APP_A}:owner`,
+      'Secret report for A',
+      'Confidential A Report'
+    )
+    expect(stopped.ok).toBe(false)
+    if (!stopped.ok) {
+      expect(stopped.error).toMatch(/no longer bound|not bound/i)
+    }
+    expect(sendMessageB).not.toHaveBeenCalled()
+
+    // 3. Legacy unqualified `owner` under 0 bound apps or >1 bound apps is refused (never silently rerouted)!
+    const botMultiApps: Bot = {
+      ...BOT,
+      larkApps: [
+        { appId: APP_A, region: 'feishu' },
+        { appId: APP_B, region: 'feishu' }
+      ]
+    }
+    const ambiguous = await deliverAutomationToLark(
+      runtimeWithAppB,
+      botMultiApps,
+      'owner',
+      'Should refuse',
+      'Ambiguous Report'
+    )
+    expect(ambiguous.ok).toBe(false)
+    expect(sendMessageB).not.toHaveBeenCalled()
+
+    // 4. Same bound App A offline scheduled delivery succeeds!
+    const botWithAppA: Bot = { ...BOT, larkApps: [{ appId: APP_A, region: 'feishu' }] }
+    const sendMessageA = vi.fn(async () => ({ messageId: 'om_ok_A' }))
+    const hostWithAppA = {
+      listAppStates: vi.fn(async () => [
+        {
+          appId: APP_A,
+          region: 'feishu',
+          botId: botWithAppA.id,
+          ownerOpenId: 'ou_owner_A',
+          wsState: 'connected',
+          wsHistory: [],
+          apiErrors: []
+        }
+      ]),
+      getRestClient: vi.fn(() => ({ sendMessage: sendMessageA })),
+      stateStore: {
+        findThread: () => null,
+        listThreadsForApp: () => [],
+        getMessage: () => null,
+        hasAuthorizedDmMember: () => false
+      }
+    }
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal runtime stub.
+    const runtimeWithAppA = {
+      bots: { enabled: () => true, list: () => [botWithAppA] },
+      larkHost: hostWithAppA,
+      ensureLarkHost: async () => hostWithAppA
+    } as unknown as OrcaRuntimeService
+    const delivered = await deliverAutomationToLark(
+      runtimeWithAppA,
+      botWithAppA,
+      `${APP_A}:owner`,
+      'All green',
+      'Scheduled A Report'
+    )
+    expect(delivered.ok).toBe(true)
+    expect(sendMessageA).toHaveBeenCalledTimes(1)
   })
 })
 

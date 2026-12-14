@@ -486,40 +486,42 @@ describe('Lark CLI security & scoping (P1 #1, #2, #3, #4, #13)', () => {
 
     const nonOwnerEnv = makeTestEnv({ verifiedSessionId: BOT_SESSION })
 
-    // Non-owner cliChats: sees ONLY waking group A / omt_A, NEVER private group B or owner.
+    // Non-owner cliChats on thread waking turn: sees ONLY waking thread omt_A, NEVER parent chat, private group B, or owner.
     const chatsRes = await callLarkCli<{
       ok: boolean
       value?: { owners: unknown[]; chats: { chatId: string }[]; threads: { threadId: string }[] }
     }>('bots.lark.cliChats', { callerSessionId: BOT_SESSION }, nonOwnerEnv.ctx)
     expect(chatsRes.ok).toBe(true)
     expect(chatsRes.value?.owners).toEqual([])
-    expect(chatsRes.value?.chats.map((c) => c.chatId)).toEqual(['oc_group_A'])
+    expect(chatsRes.value?.chats).toEqual([])
     expect(chatsRes.value?.threads.map((t) => t.threadId)).toEqual(['omt_A'])
     expect(nonOwnerEnv.client.listChats).not.toHaveBeenCalled()
 
-    // Non-owner cliRead on private group B -> strictly refused!
-    const crossRead = await callLarkCli<{ ok: boolean; error?: string }>(
-      'bots.lark.cliRead',
-      { callerSessionId: BOT_SESSION, target: 'oc_private_B' },
-      nonOwnerEnv.ctx
-    )
-    expect(crossRead.ok).toBe(false)
-    expect(crossRead.error).toMatch(/outside the active waking/i)
+    // Non-owner cliRead on private group B, parent group A, or sibling thread omt_B -> strictly refused!
+    for (const deniedTarget of ['oc_private_B', 'oc_group_A', 'omt_B']) {
+      const crossRead = await callLarkCli<{ ok: boolean; error?: string }>(
+        'bots.lark.cliRead',
+        { callerSessionId: BOT_SESSION, target: deniedTarget },
+        nonOwnerEnv.ctx
+      )
+      expect(crossRead.ok).toBe(false)
+      expect(crossRead.error).toMatch(/outside the active waking/i)
+    }
 
-    // Non-owner cliRead on waking group A -> succeeds, sends ByCreateTimeDesc, and returns chronological order.
+    // Non-owner cliRead on waking thread omt_A -> succeeds, sends ByCreateTimeDesc, and returns chronological order.
     const allowedRead = await callLarkCli<{
       ok: boolean
       value?: { messages: { messageId: string; text: string }[] }
     }>(
       'bots.lark.cliRead',
-      { callerSessionId: BOT_SESSION, target: 'oc_group_A', limit: 10 },
+      { callerSessionId: BOT_SESSION, target: 'omt_A', limit: 10 },
       nonOwnerEnv.ctx
     )
     expect(allowedRead.ok).toBe(true)
     expect(nonOwnerEnv.client.listMessages).toHaveBeenCalledWith(
       expect.objectContaining({
-        containerId: 'oc_group_A',
-        containerIdType: 'chat',
+        containerId: 'omt_A',
+        containerIdType: 'thread',
         pageSize: 10,
         sortType: 'ByCreateTimeDesc'
       })

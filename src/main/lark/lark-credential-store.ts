@@ -10,7 +10,7 @@ import {
 } from '../../shared/connector-bot-lark-contract'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import { connectorStateFolder } from '../bots/profile-state-root'
-import { credentialFileExists, inCredentialFileOrder } from '../credentials/credential-file-io'
+import { inCredentialFileOrder } from '../credentials/credential-file-io'
 import {
   CredentialDecryptionError,
   readStoredCredentialToken,
@@ -160,10 +160,16 @@ export class LarkCredentialStore {
   }
 
   private async readMap(): Promise<Record<string, LarkAppCredential>> {
-    if (!(await credentialFileExists(this.filePath))) {
-      return {}
+    let raw: Buffer
+    try {
+      raw = await readFile(this.filePath)
+    } catch (error: unknown) {
+      if (isEnoentError(error)) {
+        return {}
+      }
+      // Propagate non-ENOENT storage errors (EACCES, EIO, EBUSY, etc.) so startup triggers bounded retry.
+      throw error
     }
-    const raw = await readFile(this.filePath)
     const token = await readStoredCredentialToken('Lark', raw)
     if (!token) {
       return {}

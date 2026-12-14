@@ -29,6 +29,7 @@ import {
 } from '../../../orchestration/addressing/orchestration-party'
 import { lookupOrcaAgentSession } from '../../../orchestration/mailbox/routing/structured-session-mail-address'
 import { conversationRecordReader } from '../../../orchestration/addressing/session-lineage/structured-session-lineage'
+import { verifySessionProvenanceTokens } from '../../../agent-session/environment/session-caller-tokens'
 import type { AgentSessionRecordStore } from '../../../agent-session/records/agent-session-record-store'
 import { getStructuredAgentSessionHost } from '../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { structuredWorkerHostScope } from '../../../orchestration/terminal-authority/structured-sessions/structured-worker-identity'
@@ -69,6 +70,9 @@ const NEEDS_RUNNING_AGENT: ReadonlySet<string> = new Set([
 const SESSION_CALLER_METHODS: ReadonlySet<string> = new Set([
   'automation.create',
   'automation.update',
+  'webhooks.pause',
+  'webhooks.delete',
+  'bots.connectors',
   ...BOT_ITEM_WRITE_METHOD_NAMES,
   ...BOT_ITEM_READ_METHOD_NAMES,
   ...CONNECTOR_POST_METHOD_NAMES,
@@ -131,6 +135,19 @@ export async function resolveOrchestrationSessionCaller(
     )
   }
   const { sessionId, record } = await readActingSessionRecord(runtime, claimed, request.method)
+  const tokenError = verifySessionProvenanceTokens({
+    sessionId,
+    callerToken: evidence.callerToken,
+    spawnToken: evidence.spawnToken,
+    expectedSpawnToken: record.lease.ownerProcess?.spawnToken ?? record.lease.reservedSpawnToken
+  })
+  if (tokenError) {
+    throw new OrchestrationError(
+      'consumer_fenced',
+      `${tokenError} No effects were applied.`,
+      NO_EFFECTS
+    )
+  }
   const db = runtime.getOrchestrationDb()
   const caller: OrchestrationSessionCaller = Object.freeze({
     ...resolveOrcaSessionParty(sessionId, db),
@@ -141,8 +158,12 @@ export async function resolveOrchestrationSessionCaller(
     request: {
       ...request,
       params: bindDeclaredCaller(callerField, request, caller, db),
-      // Session identity wins; discard terminal attestation on the same request.
-      orchestrationCompatibilityEvidence: { agentSessionId: sessionId }
+      // Session identity wins; discard terminal attestation on the same request, preserving bot token and dispatch ID for cross-checks.
+      orchestrationCompatibilityEvidence: {
+        agentSessionId: sessionId,
+        ...(evidence.botToolsToken ? { botToolsToken: evidence.botToolsToken } : {}),
+        ...(evidence.dispatchId ? { dispatchId: evidence.dispatchId } : {})
+      }
     },
     caller
   }

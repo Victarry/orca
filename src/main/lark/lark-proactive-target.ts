@@ -58,6 +58,8 @@ export type ResolvedLarkDestination =
       chatId: string
       threadId: string
       replyToMessageId: string
+      /** True when a thread container was explicitly requested and must never silently degrade to group chat. */
+      strictThread?: boolean
       label: string
     }
 

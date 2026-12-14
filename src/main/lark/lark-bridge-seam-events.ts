@@ -1,4 +1,4 @@
-// Seam event handling, prompt resolution, and cancellation helpers for LarkBridge.
+// Seam event handling, prompt resolution, and lifecycle-guarded direct delivery for LarkBridge.
 import type {
   ConversationEvent,
   ConversationSnapshot
@@ -23,11 +23,23 @@ export type LarkBridgeSeamContext = {
   host: () => ExternalConversationHost
   stateStore: LarkStateStore
   getClient: (appId: string) => LarkRestClient | null
+  /** Verifies that `appId` is still bound at `expectedGeneration` before any outbound call. */
+  getClientForTurn?: (appId: string, expectedGeneration?: number) => LarkRestClient | null
   getRouter: () => LarkRouter
   turns: Map<string, ActiveLarkTurnUi[]>
   replyInThreadDisabled: Set<string>
   now: () => number
   patchThrottleMs: number
+}
+
+function resolveTurnClient(
+  ctx: Pick<LarkBridgeSeamContext, 'getClient' | 'getClientForTurn'>,
+  appId: string,
+  expectedGeneration?: number
+): LarkRestClient | null {
+  return ctx.getClientForTurn
+    ? ctx.getClientForTurn(appId, expectedGeneration)
+    : ctx.getClient(appId)
 }
 
 export async function answerLarkBridgePrompt(
@@ -87,20 +99,27 @@ export function sendRoutedMessageToLarkSeam(input: {
   routed: LarkRoutedMessage
   externalId: string
   inboundText: string
+  signal?: AbortSignal
+  beforeCommit?: () => boolean
 }): Promise<{ outcome: string; inTurn?: boolean }> {
-  const { seam, host, routed, externalId, inboundText } = input
+  const { seam, host, routed, externalId, inboundText, signal, beforeCommit } = input
   const asker = buildConnectorAsker(routed, inboundText)
   const reply = { account: larkReplyAccount(routed.app.appId) }
   const key = { source: 'lark' as const, externalId }
+  const guards = {
+    ...(signal ? { signal } : {}),
+    ...(beforeCommit ? { beforeCommit } : {})
+  }
   return seam.linkedChat(key, routed.bot.id)
-    ? seam.send(host, key, routed.event.messageId, { text: inboundText, asker, reply })
+    ? seam.send(host, key, routed.event.messageId, { text: inboundText, asker, reply, ...guards })
     : seam
         .start(host, key, routed.event.messageId, {
           agent: routed.bot.agent,
           target: { kind: routed.isGroup ? 'bot' : 'bot-chat', botId: routed.bot.id },
           prompt: inboundText,
           asker,
-          reply
+          reply,
+          ...guards
         })
         .then((s) => s.initial)
 }
@@ -114,16 +133,19 @@ export async function handleLarkBridgeSeamEvent(
   }
   const { externalId } = event.conversation
   const parsed = parseLarkConversationExternalId(externalId)
-  const client = parsed ? ctx.getClient(parsed.appId) : null
   const queue = ctx.turns.get(externalId)
   const turn = queue?.[0]
-  if (!client || !queue || !turn) {
+  if (!parsed || !queue || !turn) {
     return
   }
   if (event.kind === 'activity') {
     const cardTurn = queue.at(-1)
     const now = ctx.now()
     if (!cardTurn?.statusMessageId || now - cardTurn.lastPatchedAt < ctx.patchThrottleMs) {
+      return
+    }
+    const client = resolveTurnClient(ctx, cardTurn.appId, cardTurn.appGeneration)
+    if (!client) {
       return
     }
     cardTurn.lastPatchedAt = now
@@ -137,6 +159,10 @@ export async function handleLarkBridgeSeamEvent(
     return
   }
   if (event.kind === 'prompt' && !event.answered) {
+    const client = resolveTurnClient(ctx, turn.appId, turn.appGeneration)
+    if (!client) {
+      return
+    }
     const registered = await postLarkPromptCard(
       client,
       turn,
@@ -144,7 +170,7 @@ export async function handleLarkBridgeSeamEvent(
       event.prompt,
       ctx.replyInThreadDisabled
     )
-    if (registered) {
+    if (registered && resolveTurnClient(ctx, turn.appId, turn.appGeneration)) {
       ctx.getRouter().registerPendingPrompt(registered)
     }
     return
@@ -154,14 +180,23 @@ export async function handleLarkBridgeSeamEvent(
     if (queue.length === 0) {
       ctx.turns.delete(externalId)
     }
+    const preDeleteClient = resolveTurnClient(ctx, ended.appId, ended.appGeneration)
+    if (!preDeleteClient) {
+      return
+    }
     if (ended.statusMessageId) {
-      await client.deleteMessage(ended.statusMessageId).catch(() => undefined)
+      await preDeleteClient.deleteMessage(ended.statusMessageId).catch(() => undefined)
       ended.statusMessageId = undefined
+    }
+    // Re-verify live app instance & generation AFTER awaiting deleteMessage before delivering body.
+    const replyClient = resolveTurnClient(ctx, ended.appId, ended.appGeneration)
+    if (!replyClient) {
+      return
     }
     const markdown = !event.stateOnly ? event.lastAssistantMessage?.trim() : undefined
     if (markdown) {
       const tookSec = Math.max(1, Math.round((ctx.now() - ended.startedAt) / 1_000))
-      await deliverLarkAnswer(client, ended, markdown, `${ended.botName} · Took ${tookSec}s`, {
+      await deliverLarkAnswer(replyClient, ended, markdown, `${ended.botName} · Took ${tookSec}s`, {
         replyInThreadDisabled: ctx.replyInThreadDisabled
       }).catch((error: unknown) =>
         console.warn('[lark-bridge] direct turn-end delivery failed', error)

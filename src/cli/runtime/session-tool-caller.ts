@@ -12,6 +12,7 @@ import {
   SHARED_TOOL_PROCESS_SESSION_FILES,
   SHARED_TOOL_PROCESS_SESSION_ID_PATTERN
 } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
+import { ORCA_AGENT_SESSION_CALLER_TOKEN_ENV } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-token-env'
 import type { RuntimeClient } from './client'
 import { resolveHermesActiveProfileHome } from '../../shared/hermes/hermes-active-profile-home'
 import { RuntimeClientError } from './connection/types'
@@ -241,7 +242,8 @@ export async function adoptSessionToolCaller(
   applyPublishedSessionCliEnv(env, matched)
   // The token stays: a CLI that runs itself again (packaged re-entry) trades it again.
   // The shared process's own identity is whichever chat started it.
-  for (const key of CALLER_IDENTITY_ENV) {
+  const identityKeys = [...CALLER_IDENTITY_ENV, ORCA_AGENT_SESSION_CALLER_TOKEN_ENV]
+  for (const key of identityKeys) {
     delete env[key]
   }
   const answer = await trade(token).catch((error: unknown) => {
@@ -257,7 +259,7 @@ export async function adoptSessionToolCaller(
       "This command's chat process has ended in Orca (the chat closed or restarted, or Orca did), so it ran nothing. Run it again from the chat."
     )
   }
-  for (const key of CALLER_IDENTITY_ENV) {
+  for (const key of identityKeys) {
     const value = caller[key]
     if (typeof value === 'string' && value.length > 0) {
       env[key] = value

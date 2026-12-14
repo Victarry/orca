@@ -15,6 +15,7 @@ import {
   releaseTurnSlot,
   type ActiveLarkTurnUi
 } from './lark-bridge-delivery'
+import { LarkAppLifecycleRegistry, type LarkAppLifecycle } from './lark-bridge-lifecycle'
 import {
   answerLarkBridgePrompt,
   cancelLarkBridgeConversation,
@@ -34,11 +35,6 @@ import type { LarkStateStore } from './lark-state-store'
 export { larkReplyAccount } from './lark-reply-drainer'
 
 const DEFAULT_PATCH_THROTTLE_MS = 3_000
-
-type AppLifecycle = {
-  controller: AbortController
-  client: LarkRestClient
-}
 
 export type LarkBridgeDeps = {
   seam: () => ExternalConversationSeam | null
@@ -63,7 +59,7 @@ export class LarkBridge {
   private readonly patchThrottleMs: number
   private readonly turns = new Map<string, ActiveLarkTurnUi[]>()
   private readonly replyInThreadDisabled = new Set<string>()
-  private readonly appLifecycles = new Map<string, AppLifecycle>()
+  private readonly lifecycles: LarkAppLifecycleRegistry
   private readonly conversationQueues = new Map<string, Promise<void>>()
   private readonly downloadLimiter: LarkDownloadLimiter
   readonly drainer: LarkReplyDrainer
@@ -73,6 +69,7 @@ export class LarkBridge {
     this.deps = deps
     this.now = deps.now ?? Date.now
     this.patchThrottleMs = deps.patchThrottleMs ?? DEFAULT_PATCH_THROTTLE_MS
+    this.lifecycles = new LarkAppLifecycleRegistry(deps.getClient, deps.isAuthorizedStillValid)
     this.downloadLimiter = new LarkDownloadLimiter(
       deps.maxConcurrentDownloads ?? LARK_HOST_MAX_CONCURRENT_DOWNLOADS
     )
@@ -102,10 +99,7 @@ export class LarkBridge {
   }
 
   stopWatching(): void {
-    for (const lifecycle of this.appLifecycles.values()) {
-      lifecycle.controller.abort()
-    }
-    this.appLifecycles.clear()
+    this.lifecycles.clearAll()
     this.unwatch?.()
     this.unwatch = null
     this.turns.clear()
@@ -113,11 +107,7 @@ export class LarkBridge {
   }
 
   clearApp(appId: string): void {
-    const lifecycle = this.appLifecycles.get(appId)
-    if (lifecycle) {
-      lifecycle.controller.abort()
-      this.appLifecycles.delete(appId)
-    }
+    this.lifecycles.clear(appId)
     const prefix = `${appId}:`
     for (const key of this.turns.keys()) {
       if (key.startsWith(prefix)) {
@@ -142,14 +132,14 @@ export class LarkBridge {
     if (!client) {
       return Promise.resolve()
     }
-    const lifecycle = this.ensureAppLifecycle(routed.app.appId, client)
+    const lifecycle = this.lifecycles.ensure(routed.app.appId, client)
     const laneKey = `${routed.app.appId}:${routed.event.chatId}:${routed.existingThreadId ?? routed.event.threadId ?? 'p2p'}`
     const prev = this.conversationQueues.get(laneKey) ?? Promise.resolve()
     const task = prev
       .catch(() => undefined)
       .then(() => this.dispatch(routed, lifecycle, client))
       .catch((error: unknown) => {
-        if (this.isStillActive(routed, lifecycle, client)) {
+        if (this.lifecycles.isStillActive(routed, lifecycle, client)) {
           void notifyLarkDispatchFailed(client, routed.event.messageId)
         }
         throw error
@@ -164,39 +154,13 @@ export class LarkBridge {
     return task
   }
 
-  private ensureAppLifecycle(appId: string, client: LarkRestClient): AppLifecycle {
-    const existing = this.appLifecycles.get(appId)
-    if (existing && existing.client === client && !existing.controller.signal.aborted) {
-      return existing
-    }
-    existing?.controller.abort()
-    const created: AppLifecycle = { controller: new AbortController(), client }
-    this.appLifecycles.set(appId, created)
-    return created
-  }
-
-  private isStillActive(
-    routed: LarkRoutedMessage,
-    lifecycle: AppLifecycle,
-    expectedClient: LarkRestClient
-  ): boolean {
-    if (
-      lifecycle.controller.signal.aborted ||
-      this.appLifecycles.get(routed.app.appId) !== lifecycle ||
-      this.deps.getClient(routed.app.appId) !== expectedClient
-    ) {
-      return false
-    }
-    return this.deps.isAuthorizedStillValid ? this.deps.isAuthorizedStillValid(routed) : true
-  }
-
   private async dispatch(
     routed: LarkRoutedMessage,
-    lifecycle: AppLifecycle,
+    lifecycle: LarkAppLifecycle,
     client: LarkRestClient
   ): Promise<void> {
     const seam = this.deps.seam()
-    if (!seam || !this.isStillActive(routed, lifecycle, client)) {
+    if (!seam || !this.lifecycles.isStillActive(routed, lifecycle, client)) {
       return
     }
     const host = this.deps.host()
@@ -207,7 +171,7 @@ export class LarkBridge {
       signal: lifecycle.controller.signal,
       acquireDownloadSlot: (signal) => this.downloadLimiter.acquire(signal)
     })
-    if (inboundText === null || !this.isStillActive(routed, lifecycle, client)) {
+    if (inboundText === null || !this.lifecycles.isStillActive(routed, lifecycle, client)) {
       return
     }
     this.startWatching()
@@ -221,7 +185,7 @@ export class LarkBridge {
       replyToMessageId = routed.existingRootMessageId ?? routed.event.messageId
     } else if (routed.isGroup) {
       const opened = await openLarkGroupThread(client, routed, this.replyInThreadDisabled)
-      if (!this.isStillActive(routed, lifecycle, client)) {
+      if (!this.lifecycles.isStillActive(routed, lifecycle, client)) {
         return
       }
       containerId = opened.threadId
@@ -240,6 +204,7 @@ export class LarkBridge {
     const now = this.now()
     const turn: ActiveLarkTurnUi = {
       appId: routed.app.appId,
+      appGeneration: lifecycle.generation,
       botName: routed.bot.name,
       chatId: routed.event.chatId,
       replyToMessageId: routed.isGroup ? replyToMessageId : undefined,
@@ -262,14 +227,22 @@ export class LarkBridge {
         }).catch(() => null)
       )?.messageId
     }
-    if (!this.isStillActive(routed, lifecycle, client)) {
+    if (!this.lifecycles.isStillActive(routed, lifecycle, client)) {
       return
     }
     enqueueTurnSlot(this.turns, client, externalId, turn)
 
     let delivery
     try {
-      delivery = await sendRoutedMessageToLarkSeam({ seam, host, routed, externalId, inboundText })
+      delivery = await sendRoutedMessageToLarkSeam({
+        seam,
+        host,
+        routed,
+        externalId,
+        inboundText,
+        signal: lifecycle.controller.signal,
+        beforeCommit: () => this.lifecycles.isStillActive(routed, lifecycle, client)
+      })
     } catch (error) {
       await releaseTurnSlot(this.turns, client, externalId, turn, false)
       throw error
@@ -285,6 +258,8 @@ export class LarkBridge {
       host: this.deps.host,
       stateStore: this.deps.stateStore,
       getClient: this.deps.getClient,
+      getClientForTurn: (appId, expectedGen) =>
+        this.lifecycles.getClientForTurn(appId, expectedGen),
       getRouter: this.deps.getRouter,
       turns: this.turns,
       replyInThreadDisabled: this.replyInThreadDisabled,

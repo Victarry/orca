@@ -16,17 +16,27 @@ type LarkCliReplyValue = {
   posts: number
 }
 
-function extractLarkReplyTicket(data: unknown): { replyTicket: string; replyId: string } | null {
+function extractLarkReplyTicket(
+  data: unknown
+): { replyTicket: string; replyId: string; allowedFileRoots?: string[] } | null {
   if (typeof data !== 'object' || data === null) {
     return null
   }
   const ticket = 'larkReplyTicket' in data ? data.larkReplyTicket : undefined
   const replyId = 'replyId' in data ? data.replyId : undefined
+  const rawRoots = 'allowedFileRoots' in data ? data.allowedFileRoots : undefined
+  const allowedFileRoots = Array.isArray(rawRoots)
+    ? rawRoots.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
+    : undefined
   return typeof ticket === 'string' &&
     ticket.length > 0 &&
     typeof replyId === 'string' &&
     replyId.length > 0
-    ? { replyTicket: ticket, replyId }
+    ? {
+        replyTicket: ticket,
+        replyId,
+        ...(allowedFileRoots?.length ? { allowedFileRoots } : {})
+      }
     : null
 }
 
@@ -62,6 +72,7 @@ export async function replyWithFilesOrLark(
       cwd,
       rawPaths: files.map((file) => file.path),
       callerParams: { callerSessionId: sessionId },
+      trustedRoots: frozen.allowedFileRoots,
       timeoutMs
     })
     const response = await client.call<ConnectorLarkResult<LarkCliReplyValue>>(

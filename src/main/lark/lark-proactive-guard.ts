@@ -1,4 +1,4 @@
-// Prompt-injection safety guards, turn-identity scoping, and target whitelist checks.
+// Prompt-injection safety guards, exact turn-container scoping, frozen worker scope, and whitelist checks.
 import { larkMembersOf, type Bot } from '../../shared/bot-types'
 import {
   LOOK_AROUND_REFUSAL,
@@ -14,18 +14,23 @@ import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { readBotTurn } from '../runtime/rpc/methods/orchestration/messaging/bot-recipient'
 import type { LarkWorkerDispatchContext } from './lark-cli-caller'
 import type { LarkAppRuntimeState } from './lark-host-service'
-import { parseLarkConversationExternalId } from './lark-message-text'
-import {
-  parseLarkMessageRef,
-  type ParsedLarkTarget,
-  type ResolvedLarkDestination
-} from './lark-proactive-target'
+import type { ParsedLarkTarget, ResolvedLarkDestination } from './lark-proactive-target'
 import type { LarkRestClient } from './lark-rest-client'
 import type { LarkStateStore } from './lark-state-store'
+import {
+  buildExactLarkReadScope,
+  deriveFrozenWorkerLarkScope,
+  extractWakingScopeFromTurn,
+  type LarkReadScope
+} from './lark-worker-scope'
 
 export { resolveAndGuardLarkMessageDestination } from './lark-message-destination-guard'
+export type { LarkReadScope } from './lark-worker-scope'
 
 const MAX_JOINED_CHAT_PAGES = 5
+
+const NON_OWNER_WRITE_REFUSAL =
+  'Proactive Feishu / Lark send and react are refused during turns woken by an external or non-owner sender.'
 
 export type LarkSessionTurnReader = (
   sessionId: string
@@ -36,12 +41,7 @@ export type LarkSessionGuardContext = {
   wakingAppId?: string
   wakingChatId?: string
   wakingThreadId?: string
-}
-
-export type LarkReadScope = {
-  appId?: string
-  chatId?: string
-  threadId?: string
+  frozenReadScope?: LarkReadScope
 }
 
 export type LarkSessionGuardInput =
@@ -62,40 +62,6 @@ export type LarkSessionGuardInput =
       readTurn: LarkSessionTurnReader
     }
 
-function extractWakingScope(
-  read: { turn: BotActingTurn; conversation: BotRequestConversation | null },
-  stateStore?: Pick<LarkStateStore, 'findThread'>
-): Pick<LarkSessionGuardContext, 'wakingAppId' | 'wakingChatId' | 'wakingThreadId'> {
-  const scope: Pick<LarkSessionGuardContext, 'wakingAppId' | 'wakingChatId' | 'wakingThreadId'> = {}
-  if (read.turn.wokenAt?.source === 'lark') {
-    scope.wakingChatId = read.turn.wokenAt.placeId
-    const parsedRef = read.turn.wokenAt.messageRef
-      ? parseLarkMessageRef(read.turn.wokenAt.messageRef)
-      : null
-    if (parsedRef) {
-      scope.wakingAppId = parsedRef.appId
-      scope.wakingChatId = parsedRef.chatId
-    }
-  }
-  if (read.conversation?.source === 'lark') {
-    const parsed = parseLarkConversationExternalId(read.conversation.externalId)
-    if (parsed) {
-      scope.wakingAppId ??= parsed.appId
-      if (parsed.containerId.startsWith('omt_')) {
-        scope.wakingThreadId = parsed.containerId
-        if (!scope.wakingChatId && stateStore) {
-          scope.wakingChatId = stateStore.findThread(parsed.appId, {
-            threadId: parsed.containerId
-          })?.chatId
-        }
-      } else {
-        scope.wakingChatId ??= parsed.containerId
-      }
-    }
-  }
-  return scope
-}
-
 export async function assertLarkSessionActionAllowed(
   input: LarkSessionGuardInput
 ): Promise<LarkSessionGuardContext> {
@@ -111,6 +77,20 @@ export async function assertLarkSessionActionAllowed(
   if (isLookAround && verb === 'read') {
     return { actsForOwner: true }
   }
+
+  // Worker path: non-owner workers MUST derive scope strictly from their frozen dispatch stamp,
+  // never from the creator Home Chat's current turn (prevents DM A -> DM B escalation).
+  if (workerDispatch && workerDispatch.stampedAskers !== null) {
+    const dispatchOwner = turnActsForOwner({ askers: [...workerDispatch.stampedAskers] })
+    if (!dispatchOwner) {
+      if (verb === 'write') {
+        throw new Error(NON_OWNER_WRITE_REFUSAL)
+      }
+      const frozen = deriveFrozenWorkerLarkScope(workerDispatch.stampedAskers, stateStore)
+      return { actsForOwner: false, ...frozen.waking, frozenReadScope: frozen.readScope }
+    }
+  }
+
   let read: { turn: BotActingTurn; conversation: BotRequestConversation | null }
   try {
     read = input.readTurn
@@ -119,30 +99,23 @@ export async function assertLarkSessionActionAllowed(
   } catch {
     throw new Error('Cannot verify who woke this turn; Feishu / Lark access is refused.')
   }
-  const turnOwner = turnActsForOwner(read.turn)
-  const dispatchOwner =
-    workerDispatch?.stampedAskers != null
-      ? turnActsForOwner({ askers: [...workerDispatch.stampedAskers] })
-      : true
-  const actsForOwner = turnOwner && dispatchOwner
+  const actsForOwner = turnActsForOwner(read.turn)
   if (verb === 'write' && !actsForOwner) {
-    throw new Error(
-      'Proactive Feishu / Lark send and react are refused during turns woken by an external or non-owner sender.'
-    )
+    throw new Error(NON_OWNER_WRITE_REFUSAL)
   }
-  return { actsForOwner, ...extractWakingScope(read, stateStore) }
+  if (workerDispatch && !actsForOwner) {
+    // An un-stamped worker whose creator is now in a non-owner turn cannot inherit the creator's current scope.
+    return { actsForOwner: false, frozenReadScope: { kind: 'none' } }
+  }
+  return { actsForOwner, ...extractWakingScopeFromTurn(read, stateStore) }
 }
 
-/** Converts a non-owner session guard context into a strict read scope; undefined for owner turns. */
+/** Converts a non-owner session guard context into a strict container read scope; undefined for owner turns. */
 export function larkReadScopeOfGuard(guard: LarkSessionGuardContext): LarkReadScope | undefined {
   if (guard.actsForOwner) {
     return undefined
   }
-  return {
-    appId: guard.wakingAppId,
-    chatId: guard.wakingChatId,
-    threadId: guard.wakingThreadId
-  }
+  return guard.frozenReadScope ?? buildExactLarkReadScope(guard)
 }
 
 export async function isBotInJoinedChat(
@@ -218,6 +191,7 @@ export async function resolveAndGuardLarkDestination(input: {
       chatId: thread.chatId,
       threadId: thread.threadId,
       replyToMessageId: thread.rootMessageId,
+      strictThread: true,
       label: `thread ${thread.threadId}`
     }
   }

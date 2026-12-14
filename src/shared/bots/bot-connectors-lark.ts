@@ -7,6 +7,7 @@ export type LocalLarkAppView = {
   wsState: 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'failed'
   ownerOpenId?: string
   chats?: readonly { chatId: string; name: string }[]
+  threads?: readonly { threadId: string; label?: string }[]
 }
 
 export type LocalLarkSignIn = {
@@ -51,6 +52,10 @@ export function larkConnectorWorkspaces(lark: LocalLarkSignIn): BotConnectorWork
       ...(app.chats ?? []).map((chat) => ({
         ref: `lark:${app.appId}:${chat.chatId}`,
         label: chat.name
+      })),
+      ...(app.threads ?? []).map((thread) => ({
+        ref: `lark:${app.appId}:${thread.threadId}`,
+        label: thread.label ?? `Thread ${thread.threadId}`
       }))
     ]
   }))

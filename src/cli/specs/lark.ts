@@ -36,7 +36,7 @@ export const LARK_COMMAND_SPECS: CommandSpec[] = [
     path: ['lark', 'send'],
     summary: 'Send a proactive message or file attachment to Feishu / Lark',
     usage:
-      'orca lark send <target> (--text <str> | --text-file <path|-> | --file <path>...) [--card | --plain] [--reply-to <messageId>] [--title <str>] [--app <appId>] [--bot <name|id>] [--json]',
+      'orca lark send <target> (--text <str> | --text-file <path|-> | --file <path>...) [--card | --plain] [--reply-to <messageId>] [--title <str>] [--retry-id <id>] [--app <appId>] [--bot <name|id>] [--json]',
     allowedFlags: [
       ...LARK_BASE_FLAGS,
       'target',
@@ -46,7 +46,8 @@ export const LARK_COMMAND_SPECS: CommandSpec[] = [
       'card',
       'plain',
       'reply-to',
-      'title'
+      'title',
+      'retry-id'
     ],
     repeatableFlags: ['file'],
     booleanFlags: ['card', 'plain'],

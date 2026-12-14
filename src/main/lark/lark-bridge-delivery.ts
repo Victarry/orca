@@ -18,6 +18,8 @@ export type LarkDeliveryTarget = {
 }
 
 export type ActiveLarkTurnUi = LarkDeliveryTarget & {
+  /** Monotonic lifecycle generation for `appId`; direct replies abort if the app was unbound/rebound. */
+  appGeneration?: number
   /** Delivery ids (inbound Lark message ids) of the messages this turn answers. */
   deliveryIds: string[]
   statusMessageId?: string
@@ -274,10 +276,6 @@ export async function deliverLarkAnswer(
     await deliverLarkMessage(client, target, 'interactive', delivery.card, options)
     return
   }
-  await deliverLarkMessage(client, target, 'interactive', delivery.summaryCard, {
-    replyInThreadDisabled: options.replyInThreadDisabled,
-    uuid: options.uuid ? `${options.uuid}:card` : undefined
-  })
   const uploaded = await client.uploadFile({
     fileName: delivery.fileName,
     fileType: 'stream',
@@ -286,6 +284,10 @@ export async function deliverLarkAnswer(
   if (!uploaded.fileKey) {
     throw new Error('Lark file upload returned no file key')
   }
+  await deliverLarkMessage(client, target, 'interactive', delivery.summaryCard, {
+    replyInThreadDisabled: options.replyInThreadDisabled,
+    uuid: options.uuid ? `${options.uuid}:card` : undefined
+  })
   await deliverLarkMessage(
     client,
     target,

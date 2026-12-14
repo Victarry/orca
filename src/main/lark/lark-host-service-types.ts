@@ -18,6 +18,7 @@ export type LarkHostServiceDeps = {
   domainOverride?: string
   now?: () => number
   connectRetryBaseMs?: number
+  syncRetryDelaysMs?: readonly number[]
   outboxRetryBaseMs?: number
   onOwnerPaired?: (botId: string, appId: string, ownerOpenId: string) => Promise<void>
 }

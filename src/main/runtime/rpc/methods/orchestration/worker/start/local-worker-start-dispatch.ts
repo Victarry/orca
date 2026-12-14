@@ -13,8 +13,9 @@ import { qualifyLiveWorkerFollowUp } from './admission/worker-start-authority'
 import { prepareRetainedWorkerChat } from '../follow-up/worker-follow-up-placement'
 import { assertWorkerFollowUpUnclaimed } from '../../../../../orchestration/db/dispatch-context/worker-follow-up-lineage'
 import type { WorkerEffect } from './placement/worker-placement-topology'
+import { freezeLarkWorkerDispatchScope } from '../../../../../../lark/lark-worker-scope'
 
-export function createLocalWorkerStartDispatch(
+export async function createLocalWorkerStartDispatch(
   {
     runtime,
     db,
@@ -150,5 +151,12 @@ export function createLocalWorkerStartDispatch(
     ...(params.forQuestion ? { forMessageId: params.forQuestion } : {}),
     ...(chatLineage ? { chatLineage } : {})
   })
+  await freezeLarkWorkerDispatchScope(
+    runtime,
+    db,
+    started.dispatch.id,
+    callerSession,
+    helperCreator
+  )
   return { run, started, retained, effects }
 }

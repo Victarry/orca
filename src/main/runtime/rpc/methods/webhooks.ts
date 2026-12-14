@@ -13,6 +13,10 @@ import {
   WebhooksList
 } from '../../../../shared/rpc-contract/webhooks-params'
 import { deleteAutomationRecordingCancelledWait } from '../../../bots/bot-wait-cancel'
+import {
+  assertAutomationLarkTargetAllowed,
+  isLarkResultsTarget
+} from '../../../lark/lark-automation-guard'
 import type { WebhookHostService } from '../../../webhooks/webhook-host-service'
 import { dropWebhookRule } from '../../../webhooks/webhook-hooks'
 import type { OrcaRuntimeService } from '../../orca-runtime'
@@ -78,9 +82,18 @@ export const WEBHOOK_METHODS = [
     share: 'not-shared',
     params: WebhookPause,
     // One hook per automation, so pausing either is the same. pending: the cloud hasn't confirmed yet.
-    handler: async ({ hookId, paused }, { runtime }) => {
+    handler: async ({ hookId, paused }, context) => {
+      const { runtime } = context
       const automation = webhooks(runtime).automationOf(hookId)
-      await runtime.updateAutomation(automation.id, { enabled: !paused })
+      const unchangedSince = { on: automation.on, bot: automation.bot }
+      if (isLarkResultsTarget(automation.bot?.resultsTo)) {
+        await assertAutomationLarkTargetAllowed({
+          context,
+          targetBotId: automation.bot?.botId,
+          larkTarget: automation.bot.resultsTo.lark
+        })
+      }
+      await runtime.updateAutomation(automation.id, { enabled: !paused }, { unchangedSince })
       return { paused, pending: await webhooks(runtime).lifecyclePending(hookId) }
     }
   }),
@@ -89,10 +102,20 @@ export const WEBHOOK_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: WebhookDelete,
-    handler: async ({ hookId }, { runtime }) => {
+    handler: async ({ hookId }, context) => {
+      const { runtime } = context
+      const automation = webhooks(runtime).automationOf(hookId)
+      const unchangedSince = { on: automation.on, bot: automation.bot }
+      if (isLarkResultsTarget(automation.bot?.resultsTo)) {
+        await assertAutomationLarkTargetAllowed({
+          context,
+          targetBotId: automation.bot?.botId,
+          larkTarget: automation.bot.resultsTo.lark
+        })
+      }
       // The cloud deletes the hook once nothing here lists its rule.
-      await dropWebhookRule<Promise<unknown>>(webhooks(runtime).automationOf(hookId), {
-        setTriggers: (id, on) => runtime.updateAutomation(id, { on }),
+      await dropWebhookRule<Promise<unknown>>(automation, {
+        setTriggers: (id, on) => runtime.updateAutomation(id, { on }, { unchangedSince }),
         remove: (id) => deleteAutomationRecordingCancelledWait(runtime, id, undefined)
       })
       return { removed: true, pending: await webhooks(runtime).lifecyclePending(hookId) }

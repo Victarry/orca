@@ -16,6 +16,13 @@ export type LarkPublishedWorkSnapshot = {
   activeTurnOpener?: { itemId?: string | null; body: AgentJournalItemBody } | null
 }
 
+export type LarkAuthoritativeTurnSnapshot = {
+  isLive: boolean
+  activeTurnId?: string | null
+  openerItemId?: string | null
+  externalId?: string | null
+}
+
 export type FrozenLarkReplyTicket = {
   ticket: string
   sessionId: string
@@ -78,13 +85,17 @@ export function issueLarkReplyTicket(
   return entry
 }
 
-/** Validates session match, expiry, and that the active turn/conversation has not changed. */
+/**
+ * Validates session match, expiry, and POSITIVELY proves the original active turn/conversation
+ * is still current. Missing snapshots, ended turns, or closed sessions fail closed.
+ */
 export function validateLarkReplyTicket(input: {
   ticketId: string
   verifiedSessionId: string
   replyId: string
   currentWork: LarkPublishedWorkSnapshot | undefined
   currentTarget: ReplyTarget | null
+  authoritativeTurn?: LarkAuthoritativeTurnSnapshot | null
   now?: number
 }): FrozenLarkReplyTicket {
   const now = input.now ?? Date.now()
@@ -102,44 +113,57 @@ export function validateLarkReplyTicket(input: {
   const switched = (): never => {
     tickets.delete(entry.ticket)
     throw new Error(
-      'Active turn or conversation changed before the Feishu / Lark file reply was sent; refusing to deliver to a different chat.'
+      'Active turn or conversation changed or ended before the Feishu / Lark file reply was sent; refusing to deliver.'
     )
   }
-  if (input.currentWork !== undefined) {
+
+  const work = input.currentWork
+  const auth = input.authoritativeTurn?.isLive ? input.authoritativeTurn : null
+
+  if (entry.activeTurnId !== null) {
+    const currentTurnId =
+      work !== undefined ? (work.activeTurn?.turnId ?? null) : (auth?.activeTurnId ?? null)
+    if (currentTurnId !== entry.activeTurnId) {
+      switched()
+    }
+  }
+  if (entry.openerItemId !== null) {
+    const currentOpenerId =
+      work !== undefined ? (work.activeTurnOpener?.itemId ?? null) : (auth?.openerItemId ?? null)
+    if (currentOpenerId !== entry.openerItemId) {
+      switched()
+    }
+  }
+  if (entry.isHomeChat) {
+    const currentExternalId =
+      work !== undefined
+        ? work.activeTurnOpener
+          ? extractLarkExternalIdFromOpener(work.activeTurnOpener.body)
+          : null
+        : (auth?.externalId ?? null)
+    if (currentExternalId !== entry.externalId) {
+      switched()
+    }
+  }
+  if (entry.seamTurnId !== null) {
+    if (!input.currentTarget || input.currentTarget.turnId !== entry.seamTurnId) {
+      switched()
+    }
+  }
+  if (!entry.isHomeChat) {
     if (
-      entry.activeTurnId !== null &&
-      input.currentWork.activeTurn?.turnId !== entry.activeTurnId
+      !input.currentTarget ||
+      input.currentTarget.key.source !== 'lark' ||
+      input.currentTarget.key.externalId !== entry.externalId
     ) {
       switched()
     }
-    if (
-      entry.openerItemId !== null &&
-      input.currentWork.activeTurnOpener?.itemId !== entry.openerItemId
-    ) {
-      switched()
-    }
-    if (entry.isHomeChat) {
-      const currentExternalId = input.currentWork.activeTurnOpener
-        ? extractLarkExternalIdFromOpener(input.currentWork.activeTurnOpener.body)
-        : null
-      if (currentExternalId !== entry.externalId) {
-        switched()
-      }
-    }
   }
-  if (
-    entry.seamTurnId !== null &&
-    input.currentTarget &&
-    input.currentTarget.turnId !== entry.seamTurnId
-  ) {
-    switched()
-  }
-  if (
-    !entry.isHomeChat &&
-    input.currentTarget &&
-    input.currentTarget.key.source === 'lark' &&
-    input.currentTarget.key.externalId !== entry.externalId
-  ) {
+  const hasAnyLiveTurnProof =
+    Boolean(work?.activeTurn?.turnId) ||
+    (input.currentTarget !== null && input.currentTarget.turnId !== null) ||
+    auth !== null
+  if (!hasAnyLiveTurnProof) {
     switched()
   }
   return entry

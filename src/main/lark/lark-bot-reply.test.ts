@@ -442,7 +442,7 @@ describe('lark-bot-reply', () => {
         throw new RuntimeClientError(
           LARK_LOCAL_REPLY_REQUIRED,
           'Local Feishu / Lark turn requires bots.lark.cliReply.',
-          { larkReplyTicket: 'ticket-frozen-1', replyId: 'reply-frozen-1' }
+          { larkReplyTicket: 'ticket-frozen-1', replyId: 'reply-frozen-1', allowedFileRoots: [dir] }
         )
       }
       if (method === 'bots.lark.cliReply') {
@@ -508,5 +508,122 @@ describe('lark-bot-reply', () => {
       })
     ).rejects.toThrow(/Not Slack/)
     expect(nonLarkCall.mock.calls.map(([m]) => m)).toEqual(['connector.act'])
+  })
+
+  it('Item I: rejects larkReplyTicket redemption with 0 outbound sends when turn ended, session closed, or publishedWork snapshot released (#9)', async () => {
+    process.env.ORCA_TEST_LARK_CONNECTOR = '1'
+    const dir = await makeTempDir()
+    const stateStore = new LarkStateStore(join(dir, 'lark-state.json'))
+    const client = makeFakeClient()
+    const liveTarget: ReplyTarget = {
+      key: { source: 'lark', externalId: `${APP_ID}:oc_dm_A` },
+      turnId: 10,
+      worktreeId: WORKTREE_ID,
+      bot: { kind: 'bot-chat', botId: BOT.id },
+      place: 'Feishu DM A'
+    }
+    const baseRuntime = makeRuntime(client, stateStore)
+    let activeTarget: ReplyTarget | null = liveTarget
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test runtime adds external conversation seam stub.
+    const runtime = {
+      ...baseRuntime,
+      getExternalConversationSeam: () => ({
+        replyTarget: () => activeTarget
+      })
+    } as unknown as OrcaRuntimeService
+
+    const openerA = {
+      itemId: 'item-opener-A',
+      body: {
+        kind: 'message' as const,
+        role: 'user' as const,
+        blocks: [{ type: 'text' as const, text: 'send me a.txt' }],
+        origin: 'connector' as const,
+        connectorConversation: { source: 'lark' as const, externalId: `${APP_ID}:oc_dm_A` }
+      }
+    }
+
+    const issueLiveTicket = async (replyId: string): Promise<string> => {
+      activeTarget = liveTarget
+      let issued = ''
+      try {
+        await throwIfLocalLarkReplyRequired(
+          runtime,
+          makeCallerContext(runtime, SESSION_ID),
+          SESSION_ID,
+          'reply',
+          { postId: replyId, upload: { name: 'a.txt', size: 5 } },
+          {
+            structuredHost: () => ({
+              publishedWork: () => ({
+                activeTurn: { turnId: 'turn-10' },
+                activeTurnOpener: openerA
+              })
+            })
+          }
+        )
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConnectorActError)
+        if (
+          error instanceof ConnectorActError &&
+          error.data &&
+          typeof error.data === 'object' &&
+          'larkReplyTicket' in error.data &&
+          typeof error.data.larkReplyTicket === 'string'
+        ) {
+          issued = error.data.larkReplyTicket
+        }
+      }
+      expect(issued.length).toBeGreaterThan(0)
+      return issued
+    }
+
+    // Case 1: Turn ended (activeTurn is null, seam turnId is null, authoritative turn not live).
+    const ticketEnded = await issueLiveTicket('reply-i-1')
+    activeTarget = { ...liveTarget, turnId: null }
+    expect(() =>
+      resolveFrozenLarkReplyContext(
+        runtime,
+        { ticketId: ticketEnded, verifiedSessionId: SESSION_ID, replyId: 'reply-i-1' },
+        {
+          structuredHost: () => ({
+            publishedWork: () => ({ activeTurn: null, activeTurnOpener: null })
+          }),
+          readAuthoritativeTurn: () => ({ isLive: false, turnId: null, openerItemId: null })
+        }
+      )
+    ).toThrow(/ended|no longer matches/i)
+
+    // Case 2: Session closed (publishedWork undefined, seam target null, authoritative turn null).
+    const ticketClosed = await issueLiveTicket('reply-i-2')
+    activeTarget = null
+    expect(() =>
+      resolveFrozenLarkReplyContext(
+        runtime,
+        { ticketId: ticketClosed, verifiedSessionId: SESSION_ID, replyId: 'reply-i-2' },
+        {
+          structuredHost: () => ({ publishedWork: () => undefined }),
+          readAuthoritativeTurn: () => null
+        }
+      )
+    ).toThrow(/changed or ended|refusing to deliver/i)
+
+    // Case 3: publishedWork snapshot released (undefined) on Home Chat without authoritative opener proof.
+    const ticketReleased = await issueLiveTicket('reply-i-3')
+    activeTarget = liveTarget
+    expect(() =>
+      resolveFrozenLarkReplyContext(
+        runtime,
+        { ticketId: ticketReleased, verifiedSessionId: SESSION_ID, replyId: 'reply-i-3' },
+        {
+          structuredHost: () => ({ publishedWork: () => undefined }),
+          readAuthoritativeTurn: () => null
+        }
+      )
+    ).toThrow(/changed or ended|refusing to deliver/i)
+
+    expect(client.sendMessage).not.toHaveBeenCalled()
+    expect(client.replyMessage).not.toHaveBeenCalled()
+    expect(client.uploadFile).not.toHaveBeenCalled()
   })
 })

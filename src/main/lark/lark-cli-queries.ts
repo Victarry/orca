@@ -1,4 +1,4 @@
-// Read-only Feishu/Lark query helpers for `orca lark chats` and `orca lark read`.
+// Read-only Feishu/Lark query helpers for `orca lark chats` and `orca lark read` with exact container scoping.
 import type { Bot } from '../../shared/bot-types'
 import type {
   LarkCliChatItem,
@@ -23,7 +23,7 @@ async function listScopedChats(input: {
   query?: string
 }): Promise<LarkCliChatsResult> {
   const { host, bot, scope, appId, query } = input
-  if (!scope.appId || (!scope.chatId && !scope.threadId)) {
+  if (scope.kind === 'none') {
     if (appId) {
       throw new Error(
         `Refused: cannot inspect Feishu / Lark app "${appId}" during a non-owner turn.`
@@ -40,52 +40,60 @@ async function listScopedChats(input: {
   if (!allApps.some((entry) => entry.appId === scope.appId)) {
     return { bot: bot.name, owners: [], chats: [], threads: [] }
   }
+
+  if (scope.kind === 'thread') {
+    const thread = host.stateStore.findThread(scope.appId, { threadId: scope.threadId })
+    const threads: LarkCliThreadItem[] = []
+    const item: LarkCliThreadItem = thread
+      ? {
+          appId: scope.appId,
+          threadId: thread.threadId,
+          chatId: thread.chatId,
+          rootMessageId: thread.rootMessageId,
+          updatedAt: thread.updatedAt
+        }
+      : {
+          appId: scope.appId,
+          threadId: scope.threadId,
+          chatId: scope.parentChatId ?? '',
+          rootMessageId: '',
+          updatedAt: 0
+        }
+    if (
+      !query ||
+      item.threadId.toLowerCase().includes(query) ||
+      item.chatId.toLowerCase().includes(query)
+    ) {
+      threads.push(item)
+    }
+    // Thread-scoped non-owner turns never expose the parent group chat as a readable container.
+    return { bot: bot.name, owners: [], chats: [], threads }
+  }
+
   const chats: LarkCliChatItem[] = []
-  const threads: LarkCliThreadItem[] = []
-  const thread = scope.threadId
-    ? host.stateStore.findThread(scope.appId, { threadId: scope.threadId })
-    : null
-  const scopedChatId = scope.chatId ?? thread?.chatId
-  if (scopedChatId) {
-    let chatName = scopedChatId
-    try {
-      const { client } = await resolveLarkAppAndClient(host, bot, scope.appId)
-      const info = await client.getChatInfo?.(scopedChatId).catch(() => null)
-      if (info?.name) {
-        chatName = info.name
-      }
-    } catch {
-      // Fall back to the waking chat ID without enumerating other chats.
+  let chatName = scope.chatId
+  try {
+    const { client } = await resolveLarkAppAndClient(host, bot, scope.appId)
+    const info = await client.getChatInfo?.(scope.chatId).catch(() => null)
+    if (info?.name) {
+      chatName = info.name
     }
-    if (
-      !query ||
-      chatName.toLowerCase().includes(query) ||
-      scopedChatId.toLowerCase().includes(query)
-    ) {
-      chats.push({
-        appId: scope.appId,
-        chatId: scopedChatId,
-        name: chatName,
-        ref: `lark:${scope.appId}:${scopedChatId}`
-      })
-    }
+  } catch {
+    // Fall back to the waking chat ID without enumerating other chats.
   }
-  if (thread) {
-    if (
-      !query ||
-      thread.threadId.toLowerCase().includes(query) ||
-      thread.chatId.toLowerCase().includes(query)
-    ) {
-      threads.push({
-        appId: scope.appId,
-        threadId: thread.threadId,
-        chatId: thread.chatId,
-        rootMessageId: thread.rootMessageId,
-        updatedAt: thread.updatedAt
-      })
-    }
+  if (
+    !query ||
+    chatName.toLowerCase().includes(query) ||
+    scope.chatId.toLowerCase().includes(query)
+  ) {
+    chats.push({
+      appId: scope.appId,
+      chatId: scope.chatId,
+      name: chatName,
+      ref: `lark:${scope.appId}:${scope.chatId}`
+    })
   }
-  return { bot: bot.name, owners: [], chats, threads }
+  return { bot: bot.name, owners: [], chats, threads: [] }
 }
 
 export async function listLarkCliChats(input: {
@@ -186,7 +194,7 @@ export async function readLarkCliMessages(input: {
   let effectiveAppId = parsed.appId
   if (input.readScope) {
     const scope = input.readScope
-    if (!scope.appId || (!scope.chatId && !scope.threadId)) {
+    if (scope.kind === 'none') {
       throw new Error(
         'Refused: non-owner turns may only read the Feishu / Lark conversation that woke them.'
       )
@@ -197,19 +205,15 @@ export async function readLarkCliMessages(input: {
       )
     }
     effectiveAppId = scope.appId
-    const scopedChatId =
-      scope.chatId ??
-      (scope.threadId
-        ? input.host.stateStore?.findThread(scope.appId, { threadId: scope.threadId })?.chatId
-        : undefined)
-    if (parsed.kind === 'chat' && parsed.chatId !== scopedChatId) {
+    if (scope.kind === 'thread') {
+      if (parsed.kind !== 'thread' || parsed.threadId !== scope.threadId) {
+        throw new Error(
+          `Refused: cannot read "${input.target}" outside the active waking Feishu / Lark thread "${scope.threadId}".`
+        )
+      }
+    } else if (parsed.kind !== 'chat' || parsed.chatId !== scope.chatId) {
       throw new Error(
-        `Refused: cannot read chat "${parsed.chatId}" outside the active waking Feishu / Lark conversation.`
-      )
-    }
-    if (parsed.kind === 'thread' && parsed.threadId !== scope.threadId) {
-      throw new Error(
-        `Refused: cannot read thread "${parsed.threadId}" outside the active waking Feishu / Lark conversation.`
+        `Refused: cannot read "${input.target}" outside the active waking Feishu / Lark conversation.`
       )
     }
   }

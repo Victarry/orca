@@ -1,7 +1,7 @@
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LARK_CLI_MAX_CHUNK_BYTES } from '../../shared/rpc-contract/bots-lark-cli-params'
 import { normalizeCommandPositionals, parseArgs, validateCommandAndFlags } from '../arguments/args'
 import { getPresentNonBlankRepeatedStringFlag } from '../arguments/flags'
@@ -30,9 +30,38 @@ function parseLark(argv: string[]) {
   return parsed
 }
 
+const AGENT_ENV_KEYS = [
+  'ORCA_AGENT_SESSION_ID',
+  'ORCA_STRUCTURED_SESSION',
+  'ORCA_AGENT_SESSION_CALLER_TOKEN',
+  'ORCA_AGENT_SESSION_SPAWN_TOKEN',
+  'ORCA_BOT_TOOLS_TOKEN',
+  'ORCA_TERMINAL_HANDLE',
+  'ORCA_AGENT_LAUNCH_TOKEN',
+  'ORCA_WORKSPACE_ROOT',
+  'ORCA_USER_DATA_PATH'
+] as const
+
+const savedEnv = new Map<string, string | undefined>()
+
+beforeEach(() => {
+  savedEnv.clear()
+  for (const key of AGENT_ENV_KEYS) {
+    savedEnv.set(key, process.env[key])
+    delete process.env[key]
+  }
+})
+
 afterEach(async () => {
   vi.restoreAllMocks()
-  delete process.env.ORCA_AGENT_SESSION_ID
+  for (const key of AGENT_ENV_KEYS) {
+    const prev = savedEnv.get(key)
+    if (prev === undefined) {
+      delete process.env[key]
+    } else {
+      process.env[key] = prev
+    }
+  }
   while (tempDirs.length > 0) {
     await rm(tempDirs.pop()!, { recursive: true, force: true })
   }
@@ -123,7 +152,8 @@ describe('orca lark CLI specs and dispatch', () => {
                   wsState: 'connected',
                   pendingPairing: false
                 }
-              ]
+              ],
+              allowedFileRoots: [dir]
             }
           },
           _meta: { runtimeId: 'local' }
@@ -309,8 +339,28 @@ describe('orca lark CLI specs and dispatch', () => {
       })
     ).rejects.toThrow(/empty \(0 bytes\)/i)
 
-    // Out-of-workspace path rejected when running inside an agent session.
+    // Non-workspace arbitrary cwd rejected when running inside an agent session without trusted roots.
     process.env.ORCA_AGENT_SESSION_ID = '55555555-5555-4555-8555-555555555555'
+    const inCwdFile = join(dir, 'cwd-only.txt')
+    await writeFile(inCwdFile, 'hello', 'utf8')
+    await expect(
+      dispatch(['lark', 'send'], {
+        client,
+        cwd: dir,
+        json: false,
+        flags: new Map<string, string | boolean>([
+          ['target', 'owner'],
+          ['file', 'cwd-only.txt']
+        ])
+      })
+    ).rejects.toThrow(/without trusted workspace roots/i)
+
+    // Out-of-workspace path and intermediate ancestor symlink rejected when anchored to workspace root.
+    process.env.ORCA_WORKSPACE_ROOT = dir
+    const nestedDir = join(outsideDir, 'nested')
+    await mkdir(nestedDir, { recursive: true })
+    await writeFile(join(nestedDir, 'escape.txt'), 'escape', 'utf8')
+    await symlink(nestedDir, join(dir, 'linked-ancestor'))
     await expect(
       dispatch(['lark', 'send'], {
         client,
@@ -321,7 +371,20 @@ describe('orca lark CLI specs and dispatch', () => {
           ['file', secretFile]
         ])
       })
-    ).rejects.toThrow(/outside the workspace/i)
-    expect(call).not.toHaveBeenCalled()
+    ).rejects.toThrow(/outside allowed trusted workspace/i)
+    await expect(
+      dispatch(['lark', 'send'], {
+        client,
+        cwd: dir,
+        json: false,
+        flags: new Map<string, string | boolean>([
+          ['target', 'owner'],
+          ['file', join('linked-ancestor', 'escape.txt')]
+        ])
+      })
+    ).rejects.toThrow(/symbolic link/i)
+    // Only cliStatus root discovery (when ORCA_WORKSPACE_ROOT isn't bypassed) was called, never cliSend/cliUploadChunk.
+    expect(call.mock.calls.some(([m]) => m === 'bots.lark.cliSend')).toBe(false)
+    expect(call.mock.calls.some(([m]) => m === 'bots.lark.cliUploadChunk')).toBe(false)
   })
 })

@@ -5,7 +5,9 @@ import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import { requiredString } from './rpc-param-primitives'
 
 export const LARK_CLI_MAX_FILE_BYTES = 20 * 1024 * 1024
+export const LARK_CLI_MAX_TOTAL_SEND_BYTES = 20 * 1024 * 1024
 export const LARK_CLI_MAX_CHUNK_BYTES = 384 * 1024
+export const LARK_CLI_MAX_CHUNKS_PER_UPLOAD = 64
 export const LARK_CLI_MAX_CHUNK_BASE64_CHARS = Math.ceil(LARK_CLI_MAX_CHUNK_BYTES / 3) * 4
 export const LARK_CLI_MAX_INLINE_TOTAL_BYTES = 384 * 1024
 export const LARK_CLI_MAX_FILES_PER_SEND = 10
@@ -32,6 +34,10 @@ export const LarkCliFileInput = lazyZodSchema(() =>
     z.object({
       fileName: boundedString('Missing file name', 255),
       uploadId: boundedString('Missing uploadId', 128)
+    }),
+    z.object({
+      fileName: boundedString('Missing file name', 255),
+      sessionAttachmentId: boundedString('Missing sessionAttachmentId', 128)
     })
   ])
 )
@@ -135,6 +141,8 @@ export type LarkCliAppStatus = {
 export type LarkCliStatusResult = {
   bot: { id: string; name: string }
   apps: LarkCliAppStatus[]
+  /** Trusted workspace/bot-home/own-scratch roots returned only for verified bot/worker sessions. */
+  allowedFileRoots?: string[]
 }
 
 export type LarkCliOwnerTarget = {
@@ -192,6 +200,7 @@ export type LarkCliSendResult = {
   target: string
   receiveIdType: 'open_id' | 'chat_id' | 'reply'
   receiveId: string
+  threadId?: string
   messageIds: string[]
   uploadedFiles: { fileName: string; kind: 'image' | 'file'; key: string; messageId: string }[]
   truncatedToReplyMd?: boolean

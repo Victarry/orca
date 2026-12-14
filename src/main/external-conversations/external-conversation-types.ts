@@ -127,6 +127,10 @@ export type ConnectorMessage = {
   reply?: Pick<AgentJournalConnectorDelivery, 'account' | 'carried' | 'directedSlack'>
   /** Resume on a failed turn's status: delivered only while the chat it reaches still awaits it. */
   resume?: true
+  /** Optional per-source cancellation signal (e.g. local connector app unbound while queued). */
+  signal?: AbortSignal
+  /** Final synchronous authorization/lifecycle re-check right before committing to the chat. */
+  beforeCommit?: () => boolean
 }
 
 /** A later message as the turn takes it: its words as an older Orca reads them, and its asker. */
@@ -139,7 +143,7 @@ export type ConnectorLaterText = {
 /** What a connector start carries: the bot's home and its agent, checked by the seam, and who asked. */
 export type ConnectorStartInput = Pick<
   ConnectorMessage,
-  'asker' | 'note' | 'sent' | 'later' | 'reply'
+  'asker' | 'note' | 'sent' | 'later' | 'reply' | 'signal' | 'beforeCommit'
 > & {
   agent: string
   target: ExternalConversationBot
@@ -150,6 +154,19 @@ export type ConversationStart = { conversation: ConversationKey; initial: Delive
 
 export function refused(reason: ConnectorRefusal, failure?: ConnectorFailure): Delivery {
   return { outcome: 'refused', reason, ...(failure ? { failure } : {}) }
+}
+
+/** Merges the seam's lifecycle signal with an optional per-source abort signal. */
+export function effectiveDeliverySignal(
+  seamSignal: AbortSignal,
+  sourceSignal?: AbortSignal
+): AbortSignal {
+  return sourceSignal ? AbortSignal.any([seamSignal, sourceSignal]) : seamSignal
+}
+
+/** True when a queued delivery was aborted or failed its pre-commit authorization check. */
+export function isDeliveryCancelled(signal: AbortSignal, beforeCommit?: () => boolean): boolean {
+  return signal.aborted || beforeCommit?.() === false
 }
 
 // Encode the pair structurally to avoid collisions when IDs contain delimiters.

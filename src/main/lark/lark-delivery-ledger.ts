@@ -1,9 +1,12 @@
-// Bounded per-replyId partial delivery ledger and idempotent text/card part sender.
+// Bounded per-replyId partial delivery ledger bound to (destination + contentHash) and idempotent text sender.
+import { createHash } from 'node:crypto'
 import { prepareAnswerDelivery } from './lark-cards'
 import {
   postLarkOutboundMessage,
   type LarkLowLevelDestination,
-  type LarkOutboundUploadedFile
+  type LarkOutboundUploadedFile,
+  type LarkUploadedMediaRef,
+  type PreparedOutboundFile
 } from './lark-outbound-files'
 import type { LarkRestClient } from './lark-rest-client'
 
@@ -12,16 +15,46 @@ const PARTIAL_DELIVERY_TTL_MS = 30 * 60 * 1_000
 
 export type PartialLarkDeliveryState = {
   at: number
+  destKey: string
+  contentHash: string
   textMessageId?: string
+  replyMdFileKey?: string
   replyMdMessageId?: string
   truncatedToReplyMd?: boolean
+  uploadedAttachments: Map<number, LarkUploadedMediaRef>
   attachments: Map<number, LarkOutboundUploadedFile>
 }
 
 const partialDeliveries = new Map<string, PartialLarkDeliveryState>()
 
+export function hashLarkDeliveryPayload(input: {
+  mode: 'card' | 'plain'
+  title?: string
+  trimmedText: string
+  files: readonly PreparedOutboundFile[]
+}): string {
+  const hash = createHash('sha256')
+  hash.update(input.mode)
+  hash.update('\0')
+  hash.update(input.title ?? '')
+  hash.update('\0')
+  hash.update(input.trimmedText)
+  hash.update('\0')
+  hash.update(String(input.files.length))
+  for (const file of input.files) {
+    hash.update('\0')
+    hash.update(file.fileName)
+    hash.update('\0')
+    hash.update(String(file.bytes.byteLength))
+    hash.update('\0')
+    hash.update(createHash('sha256').update(file.bytes).digest('hex'))
+  }
+  return hash.digest('hex')
+}
+
 export function getOrCreateLarkPartialDelivery(
   key: string,
+  binding: { destKey: string; contentHash: string },
   now: number = Date.now()
 ): PartialLarkDeliveryState {
   const cutoff = now - PARTIAL_DELIVERY_TTL_MS
@@ -32,6 +65,11 @@ export function getOrCreateLarkPartialDelivery(
   }
   const existing = partialDeliveries.get(key)
   if (existing) {
+    if (existing.destKey !== binding.destKey || existing.contentHash !== binding.contentHash) {
+      throw new Error(
+        'Retry ID was already used for a different Feishu / Lark destination or payload.'
+      )
+    }
     existing.at = now
     return existing
   }
@@ -42,7 +80,13 @@ export function getOrCreateLarkPartialDelivery(
     }
     partialDeliveries.delete(oldest)
   }
-  const created: PartialLarkDeliveryState = { at: now, attachments: new Map() }
+  const created: PartialLarkDeliveryState = {
+    at: now,
+    destKey: binding.destKey,
+    contentHash: binding.contentHash,
+    uploadedAttachments: new Map(),
+    attachments: new Map()
+  }
   partialDeliveries.set(key, created)
   return created
 }
@@ -89,10 +133,26 @@ export async function deliverLarkTextPart(input: {
   const markdown = input.title ? `**${input.title}**\n\n${trimmedText}` : trimmedText
   const prepared = prepareAnswerDelivery({ markdown, footerText: input.botName })
   const cardPayload = prepared.mode === 'card' ? prepared.card : prepared.summaryCard
+  let replyMdFileKey = ledger?.replyMdFileKey
   if (prepared.mode === 'file_upload') {
     truncatedToReplyMd = true
     if (ledger) {
       ledger.truncatedToReplyMd = true
+    }
+    // Pre-upload reply.md before posting the summary card so upload failures leave no orphan card.
+    if (!ledger?.replyMdMessageId && !replyMdFileKey) {
+      const uploaded = await client.uploadFile({
+        fileName: prepared.fileName,
+        fileType: 'stream',
+        bytes: prepared.fileBytes
+      })
+      if (!uploaded.fileKey) {
+        throw new Error('Feishu / Lark file upload returned no file_key for reply.md.')
+      }
+      replyMdFileKey = uploaded.fileKey
+      if (ledger) {
+        ledger.replyMdFileKey = replyMdFileKey
+      }
     }
   }
   const cardId =
@@ -113,19 +173,11 @@ export async function deliverLarkTextPart(input: {
   if (prepared.mode === 'file_upload') {
     let fileMsgId = ledger?.replyMdMessageId
     if (!fileMsgId) {
-      const uploaded = await client.uploadFile({
-        fileName: prepared.fileName,
-        fileType: 'stream',
-        bytes: prepared.fileBytes
-      })
-      if (!uploaded.fileKey) {
-        throw new Error('Feishu / Lark file upload returned no file_key for reply.md.')
-      }
       fileMsgId = await postLarkOutboundMessage(
         client,
         dest,
         'file',
-        { file_key: uploaded.fileKey },
+        { file_key: replyMdFileKey! },
         replyId ? `${replyId}:reply-md` : undefined
       )
       if (ledger && fileMsgId) {

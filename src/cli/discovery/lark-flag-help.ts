@@ -24,7 +24,9 @@ const LARK_SCOPED_FLAG_HELP: Record<string, Record<string, string>> = {
     plain: '--plain                Send text as a plain text message instead of a card',
     'reply-to':
       '--reply-to <messageId> Reply directly to a specific message ID (om_...) in the target chat',
-    title: '--title <text>         Optional heading prepended to the message or card'
+    title: '--title <text>         Optional heading prepended to the message or card',
+    'retry-id':
+      '--retry-id <id>        Reuse a previous retry ID to resume a partially failed send without duplicating sent parts'
   },
   'lark react': {
     'message-id':

@@ -1,29 +1,24 @@
-// Host-side caller verification for Feishu/Lark CLI & reply RPCs (owner CLI vs verified bot/worker).
-import { join } from 'node:path'
+// Host-side caller verification for Feishu/Lark CLI, connectors, and automation RPCs (fail-closed).
 import { botOfAddress } from '../../shared/bot-roster'
 import { botLarkApps, type Bot } from '../../shared/bot-types'
-import type { BotRequestAsker } from '../../shared/bots/bot-acts-for'
-import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
-import { botsRootFolder } from '../bots/bot-home'
-import { botOfSession } from '../bots/bot-session-tabs'
+import { BOT_TOKEN_ENDED, botOfToken } from '../bots/bot-of-caller'
 import { sameSession } from '../bots/bot-turn-for'
-import { getAgentSessionAttachmentStore } from '../native-chat/agent-session-attachments/agent-session-attachment-store-registry'
-import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
-import { nativeChatScratchFolderFor } from '../native-chat/conversation-files/native-chat-scratch-folder'
-import { getProfileUserDataPath } from '../orca-profiles/profile-storage-paths'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { sessionCallerOf } from '../runtime/orchestration/addressing/orchestration-caller-identity'
 import type { RpcContext } from '../runtime/rpc/core'
-import { creatorSession } from '../runtime/rpc/methods/orchestration/messaging/bot-recipient'
 import type { LarkHostService } from './lark-host-service'
+import { directBotForSession, resolveWorkerDispatchForSender } from './lark-worker-dispatch-caller'
+import type { LarkStampedAsker } from './lark-worker-scope'
+
+export { resolveBotAllowedFileRoots } from './lark-bot-file-roots'
 
 export type LarkWorkerDispatchContext = {
   dispatchId: string
-  stampedAskers: readonly BotRequestAsker[] | null
+  stampedAskers: readonly LarkStampedAsker[] | null
 }
 
-export type ResolvedLarkCliCaller =
-  | { kind: 'owner'; bot: Bot }
+export type ResolvedLarkActor =
+  | { kind: 'owner' }
   | {
       kind: 'bot-session'
       bot: Bot
@@ -34,28 +29,9 @@ export type ResolvedLarkCliCaller =
       workerDispatch?: LarkWorkerDispatchContext
     }
 
-function parseStampedAskers(raw: string | null | undefined): readonly BotRequestAsker[] | null {
-  if (raw === null || raw === undefined) {
-    return null
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: dispatch_contexts.acts_for only stores serialized BotRequestAsker[].
-    return Array.isArray(parsed) ? (parsed as BotRequestAsker[]) : [{ kind: 'unknown' }]
-  } catch {
-    return [{ kind: 'unknown' }]
-  }
-}
-
-function directBotForSession(runtime: OrcaRuntimeService, sessionId: string): Bot | null {
-  const direct = botOfSession(runtime.bots, sessionId)
-  if (direct) {
-    return direct
-  }
-  const lookBotId =
-    runtime.lookAround?.botOfLook(sessionId) ?? runtime.lookAround?.botOfTidyUp(sessionId) ?? null
-  return lookBotId ? (runtime.bots.list().find((entry) => entry.id === lookBotId) ?? null) : null
-}
+export type ResolvedLarkCliCaller =
+  | { kind: 'owner'; bot: Bot }
+  | Extract<ResolvedLarkActor, { kind: 'bot-session' }>
 
 function assertRequestedBotMatches(bots: readonly Bot[], ownBot: Bot, requested?: string): void {
   if (!requested) {
@@ -69,39 +45,41 @@ function assertRequestedBotMatches(bots: readonly Bot[], ownBot: Bot, requested?
   }
 }
 
-function resolveWorkerDispatchForSender(
-  runtime: OrcaRuntimeService,
-  sender: { address: string; paneKey?: string | null }
-): {
-  dispatchId: string
-  creatorSessionId: string | null
-  creatorBot: Bot | null
-  stampedAskers: readonly BotRequestAsker[] | null
-} | null {
-  const db = runtime.getOrchestrationDb?.()
-  if (!db) {
-    return null
+function hasAnyCallerEvidence(
+  context: Pick<RpcContext, 'orchestrationCaller' | 'orchestrationCompatibilityEvidence'>,
+  callerSessionId: string | undefined
+): boolean {
+  if (callerSessionId !== undefined || context.orchestrationCaller !== undefined) {
+    return true
   }
-  const directDispatch = db.getActiveDispatchForIdentity(
-    sender.address,
-    sender.paneKey ?? undefined
+  const ev = context.orchestrationCompatibilityEvidence
+  return Boolean(
+    ev &&
+    (ev.agentSessionId !== undefined ||
+      ev.callerToken !== undefined ||
+      ev.spawnToken !== undefined ||
+      ev.botToolsToken !== undefined ||
+      ev.structuredSession === true ||
+      ev.terminalHandle !== undefined ||
+      ev.paneKey !== undefined ||
+      ev.launchToken !== undefined ||
+      ev.dispatchId !== undefined ||
+      ev.host !== undefined)
   )
-  if (!directDispatch) {
+}
+
+function resolveBotTokenCheck(
+  runtime: OrcaRuntimeService,
+  botToolsToken: string | undefined
+): Bot | null {
+  if (!botToolsToken) {
     return null
   }
-  const creator = creatorSession(db, {
-    address: sender.address,
-    terminalHandle: null,
-    paneKey: sender.paneKey ?? null,
-    orcaSessionId: null
-  })
-  const creatorBot = creator.sessionId ? directBotForSession(runtime, creator.sessionId) : null
-  return {
-    dispatchId: creator.dispatchId ?? directDispatch.id,
-    creatorSessionId: creator.sessionId,
-    creatorBot,
-    stampedAskers: parseStampedAskers(directDispatch.acts_for)
+  const byToken = botOfToken(runtime, botToolsToken, undefined)
+  if (byToken.kind === 'ended') {
+    throw new Error(BOT_TOKEN_ENDED)
   }
+  return byToken.kind === 'bot' ? byToken.bot : null
 }
 
 /** Verifies that the RPC caller's host-proven session matches `sessionId` (fail-closed). */
@@ -137,26 +115,38 @@ export function callerUploadOwnerKey(
   return context.pairedDeviceId ? `paired:${context.pairedDeviceId}` : 'local-owner'
 }
 
-/** Resolves human owner CLI vs verified Bot/worker session; fails closed on forged or unlinked agents. */
-export async function resolveLarkCliCaller(
+/**
+ * Resolves pure human owner vs verified Bot/worker session.
+ * Any agent, terminal, or dispatch clue that fails verification is rejected fail-closed (never falls back to owner).
+ */
+export function resolveLarkActorCaller(
   context: RpcContext,
-  host: Pick<LarkHostService, 'listAppStates'>,
-  input: { callerSessionId?: string; bot?: string }
-): Promise<ResolvedLarkCliCaller> {
+  input: { callerSessionId?: string; bot?: string } = {}
+): ResolvedLarkActor {
   if (
     context.callerScope &&
     context.callerScope.kind !== 'owner' &&
     context.callerScope.kind !== 'runtime-paired'
   ) {
-    throw new Error('Feishu / Lark CLI is not available for this caller scope.')
+    throw new Error('Feishu / Lark access is not available for this caller scope.')
   }
-  context.runtime.bots.assertEnabled()
-  const bots = context.runtime.bots.list()
-  const verifiedSession = sessionCallerOf(context.orchestrationCaller)
   const rawEvidence = context.orchestrationCompatibilityEvidence
-
+  if (!hasAnyCallerEvidence(context, input.callerSessionId)) {
+    return { kind: 'owner' }
+  }
+  if (context.pairedDeviceId !== undefined) {
+    throw new Error(
+      'Cannot verify agent session identity for this Feishu / Lark request; session evidence is missing or invalid.'
+    )
+  }
+  if (rawEvidence?.host !== undefined) {
+    throw new Error(
+      'Cannot verify agent session identity across an SSH or WSL shell; refusing Feishu / Lark request.'
+    )
+  }
+  const verifiedSession = sessionCallerOf(context.orchestrationCaller)
   if (input.callerSessionId !== undefined) {
-    if (context.pairedDeviceId !== undefined || !verifiedSession) {
+    if (!verifiedSession) {
       throw new Error(
         'Cannot verify agent session identity for this Feishu / Lark request; session evidence is missing or invalid.'
       )
@@ -167,15 +157,15 @@ export async function resolveLarkCliCaller(
       )
     }
   }
-  if (rawEvidence?.agentSessionId !== undefined && !verifiedSession) {
-    throw new Error(
-      'Cannot verify agent session evidence for this Feishu / Lark request; refusing unverified caller.'
-    )
-  }
+  const tokenBot = resolveBotTokenCheck(context.runtime, rawEvidence?.botToolsToken)
+  const bots = context.runtime.bots.list()
 
   if (verifiedSession) {
     const directBot = directBotForSession(context.runtime, verifiedSession.sessionId)
     if (directBot) {
+      if (tokenBot && tokenBot.id !== directBot.id) {
+        throw new Error('Bot tool token does not match the calling bot session.')
+      }
       assertRequestedBotMatches(bots, directBot, input.bot)
       return {
         kind: 'bot-session',
@@ -186,19 +176,20 @@ export async function resolveLarkCliCaller(
     }
     const worker = resolveWorkerDispatchForSender(context.runtime, {
       address: verifiedSession.address,
-      paneKey: verifiedSession.paneKey
+      paneKey: verifiedSession.paneKey,
+      dispatchId: rawEvidence?.dispatchId
     })
     if (worker?.creatorBot && worker.creatorSessionId) {
+      if (tokenBot && tokenBot.id !== worker.creatorBot.id) {
+        throw new Error('Bot tool token does not match the worker dispatch creator bot.')
+      }
       assertRequestedBotMatches(bots, worker.creatorBot, input.bot)
       return {
         kind: 'bot-session',
         bot: worker.creatorBot,
         botSessionId: worker.creatorSessionId,
         callerSessionId: verifiedSession.sessionId,
-        workerDispatch: {
-          dispatchId: worker.dispatchId,
-          stampedAskers: worker.stampedAskers
-        }
+        workerDispatch: { dispatchId: worker.dispatchId, stampedAskers: worker.stampedAskers }
       }
     }
     throw new Error(
@@ -207,34 +198,64 @@ export async function resolveLarkCliCaller(
   }
 
   if (
-    context.pairedDeviceId === undefined &&
-    (rawEvidence?.terminalHandle || rawEvidence?.paneKey)
+    rawEvidence?.agentSessionId !== undefined ||
+    rawEvidence?.structuredSession === true ||
+    rawEvidence?.callerToken !== undefined ||
+    rawEvidence?.spawnToken !== undefined
+  ) {
+    throw new Error(
+      'Cannot verify agent session evidence for this Feishu / Lark request; refusing unverified caller.'
+    )
+  }
+
+  if (
+    rawEvidence?.terminalHandle ||
+    rawEvidence?.paneKey ||
+    rawEvidence?.launchToken ||
+    rawEvidence?.dispatchId
   ) {
     const worker = resolveWorkerDispatchForSender(context.runtime, {
       address: rawEvidence.terminalHandle ?? '',
-      paneKey: rawEvidence.paneKey ?? null
+      paneKey: rawEvidence.paneKey ?? null,
+      dispatchId: rawEvidence.dispatchId,
+      launchToken: rawEvidence.launchToken,
+      evidence: rawEvidence
     })
-    if (worker) {
-      if (worker.creatorBot && worker.creatorSessionId) {
-        assertRequestedBotMatches(bots, worker.creatorBot, input.bot)
-        return {
-          kind: 'bot-session',
-          bot: worker.creatorBot,
-          botSessionId: worker.creatorSessionId,
-          callerSessionId: rawEvidence.terminalHandle ?? rawEvidence.paneKey ?? worker.dispatchId,
-          workerDispatch: {
-            dispatchId: worker.dispatchId,
-            stampedAskers: worker.stampedAskers
-          }
-        }
+    if (worker?.creatorBot && worker.creatorSessionId) {
+      if (tokenBot && tokenBot.id !== worker.creatorBot.id) {
+        throw new Error('Bot tool token does not match the worker dispatch creator bot.')
       }
-      throw new Error(
-        'This worker terminal is not linked to a bot with Feishu / Lark access; refusing to fall back to owner privileges.'
-      )
+      assertRequestedBotMatches(bots, worker.creatorBot, input.bot)
+      return {
+        kind: 'bot-session',
+        bot: worker.creatorBot,
+        botSessionId: worker.creatorSessionId,
+        callerSessionId: rawEvidence.terminalHandle ?? rawEvidence.paneKey ?? worker.dispatchId,
+        workerDispatch: { dispatchId: worker.dispatchId, stampedAskers: worker.stampedAskers }
+      }
     }
+    throw new Error(
+      'This worker terminal has no active bot-owned dispatch (missing, expired, or unlinked); refusing to fall back to owner privileges.'
+    )
   }
 
-  // Pure human owner terminal CLI (local or paired owner device, no agent session or worker dispatch).
+  throw new Error(
+    'Cannot verify agent caller evidence for this Feishu / Lark request; refusing unverified caller.'
+  )
+}
+
+/** Resolves human owner CLI vs verified Bot/worker session; fails closed on forged or unlinked agents. */
+export async function resolveLarkCliCaller(
+  context: RpcContext,
+  host: Pick<LarkHostService, 'listAppStates'>,
+  input: { callerSessionId?: string; bot?: string }
+): Promise<ResolvedLarkCliCaller> {
+  context.runtime.bots.assertEnabled()
+  const actor = resolveLarkActorCaller(context, input)
+  if (actor.kind === 'bot-session') {
+    return actor
+  }
+  const bots = context.runtime.bots.list()
   if (input.bot) {
     const found = botOfAddress(bots, input.bot)
     if (!found) {
@@ -254,59 +275,4 @@ export async function resolveLarkCliCaller(
   }
   const names = candidates.map((entry) => entry.name).join(', ')
   throw new Error(`Multiple bots have Feishu / Lark apps (${names}). Pass --bot <name|id>.`)
-}
-
-/** Allowed realpath roots when a bot/worker session supplies host `filePaths` for outbound upload. */
-export function resolveBotAllowedFileRoots(
-  runtime: Pick<OrcaRuntimeService, 'listFolderWorkspaces' | 'listRepos'>,
-  bot: Pick<Bot, 'folder' | 'folderWorkspaceId'>,
-  callerSessionId: string,
-  botSessionId: string
-): string[] {
-  const roots = new Set<string>()
-  const folders = runtime.listFolderWorkspaces?.() ?? []
-  const botFolder = folders.find((entry) => entry.id === bot.folderWorkspaceId)
-  if (botFolder?.folderPath) {
-    roots.add(botFolder.folderPath)
-  }
-  if (bot.folder) {
-    try {
-      roots.add(join(botsRootFolder(), bot.folder))
-    } catch {
-      // Ignore if bots root is unavailable in test stubs.
-    }
-  }
-  const store = getStructuredAgentSessionHost()?.deps?.store
-  for (const sessionId of new Set([callerSessionId, botSessionId])) {
-    const location = store?.getConversation(sessionId)?.location
-    if (location?.workspaceKind === 'folder') {
-      const folder = folders.find(
-        (entry) =>
-          folderWorkspaceKey(entry.id) === location.workspaceId || entry.id === location.workspaceId
-      )
-      if (folder?.folderPath) {
-        roots.add(folder.folderPath)
-      }
-    } else if (location?.workspaceKind === 'git-worktree') {
-      const sep = location.workspaceId.indexOf('::')
-      if (sep > 0) {
-        const repoId = location.workspaceId.slice(0, sep)
-        const wtPath = location.workspaceId.slice(sep + 2)
-        const repos = runtime.listRepos?.() ?? []
-        if (wtPath && (repos.length === 0 || repos.some((r) => r.id === repoId))) {
-          roots.add(wtPath)
-        }
-      }
-    }
-    try {
-      roots.add(nativeChatScratchFolderFor(getProfileUserDataPath(), sessionId))
-    } catch {
-      // Ignore if profile userData path is unavailable in minimal unit tests.
-    }
-  }
-  const attachmentRoot = getAgentSessionAttachmentStore()?.rootDir
-  if (attachmentRoot) {
-    roots.add(attachmentRoot)
-  }
-  return [...roots]
 }

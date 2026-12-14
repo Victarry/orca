@@ -84,7 +84,9 @@ export function larkPermissionsImportJson(): string {
   )
 }
 
-export type ConnectorLarkResult<T> = { ok: true; value: T } | { ok: false; error: string }
+export type ConnectorLarkResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; error: string; retryId?: string }
 
 export type ConnectorLarkAppStatus = {
   appId: string

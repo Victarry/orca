@@ -50,7 +50,11 @@ function unwrapLarkResult<T>(
   }
 ) {
   if (!response.result.ok) {
-    throw new RuntimeClientError('lark_command_failed', response.result.error)
+    throw new RuntimeClientError(
+      'lark_command_failed',
+      response.result.error,
+      response.result.retryId ? { retryId: response.result.retryId } : undefined
+    )
   }
   return { ...response, result: response.result.value }
 }
@@ -124,6 +128,7 @@ export const LARK_HANDLERS: Record<string, CommandHandler> = {
     })
     const replyTo = getOptionalStringFlag(flags, 'reply-to')?.trim()
     const title = getOptionalStringFlag(flags, 'title')?.trim()
+    const retryId = getOptionalStringFlag(flags, 'retry-id')?.trim() || randomUUID()
     const response = await client.call<ConnectorLarkResult<LarkCliSendResult>>(
       'bots.lark.cliSend',
       {
@@ -134,7 +139,7 @@ export const LARK_HANDLERS: Record<string, CommandHandler> = {
         mode: usePlain ? 'plain' : 'card',
         ...(replyTo ? { replyTo } : {}),
         ...(title ? { title } : {}),
-        replyId: randomUUID()
+        replyId: retryId
       }
     )
     printResult(unwrapLarkResult(response), json, formatLarkSend)
