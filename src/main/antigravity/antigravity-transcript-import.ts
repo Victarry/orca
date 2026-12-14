@@ -13,6 +13,7 @@ import { isTranscriptFile } from '../native-chat/transcript-discovery/transcript
 import { getProfileUserDataPath } from '../orca-profiles/profile-storage-paths'
 import { antigravityUserHome } from './antigravity-chat-user-skills'
 import { isRecodeAntigravityHost } from './antigravity-external-store'
+import { readPathEnv } from './antigravity-store-resolution'
 import { agyUsesApiKey, isAntigravityHostAccountHome } from './antigravity-host-acp'
 import {
   antigravitySessionSlotDir,
@@ -111,7 +112,10 @@ export async function findAntigravitySessionTranscript(input: {
     geminiDir && isAntigravityHostAccountHome(input.accountHome)
       ? dirname(geminiDir)
       : antigravityUserHome(input.launchEnv)
-  const recodeManaged = await isRecodeAntigravityHost({ homeDir })
+  const recodeManaged = await isRecodeAntigravityHost({
+    homeDir,
+    searchPath: readPathEnv(input.launchEnv)
+  })
   const slotStores = [
     antigravitySessionSlotDir(dataDir, input.sessionId),
     ...(geminiDir

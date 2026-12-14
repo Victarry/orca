@@ -23,7 +23,9 @@ import type {
   AntigravityAccountTarget
 } from '../../../../../../shared/agent-accounts/antigravity/antigravity-account-types'
 import { Button } from '../../../ui/button'
+import { Label } from '../../../ui/label'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../ui/tooltip'
+import { AccountCard, AccountCardTag } from '../account-card'
 import { clearAntigravityChatSignInError } from '@/runtime/provider-accounts/sign-in/antigravity-chat-sign-in-status'
 import { AntigravityChatAuthRows } from '../../../provider-accounts/AntigravityChatAuthRows'
 import { useAntigravityChatSignInControls } from '../../../provider-accounts/use-antigravity-chat-sign-in'
@@ -121,12 +123,14 @@ export function AntigravityAccountsSection({
     : hostSays
       ? (state?.agyInstalled ?? null)
       : (agents.detectedIds?.includes('antigravity') ?? null)
+  const externallyManaged = state?.externallyManagedBy === 'recode'
   const signIn = useAntigravityChatSignInControls({
     owner,
     label,
-    disabled: !chatsHere || agyInstalled !== true
+    disabled: !chatsHere || agyInstalled !== true || externallyManaged
   })
-  const signInControls = chatsHere && agyInstalled === true ? signIn : undefined
+  const signInControls =
+    chatsHere && agyInstalled === true && !externallyManaged ? signIn : undefined
 
   useEffect(() => {
     mounted.current = true
@@ -280,32 +284,53 @@ export function AntigravityAccountsSection({
           </Tooltip>
         }
       >
-        {chatsHere ? <AntigravityChatAuthRows owner={owner} onSaved={reread} /> : null}
-        <AntigravityAgyAccountRows
-          state={state}
-          error={error}
-          busy={busy}
-          windowsHost={windowsHost}
-          run={(action, accountId) => void run(action, accountId)}
-          reorder={
-            reorderEnabled && (ownerKind === 'local' || remoteCanReorder)
-              ? (ids) => void run('Reorder', ids)
-              : undefined
-          }
-          rename={{
-            editingId: renameTarget?.id ?? null,
-            pendingIds: renamingAccountIds,
-            start: setRenameTarget,
-            save: (account, displayName) => {
-              setRenameTarget((current) => (current?.id === account.id ? null : current))
-              handleRename(account, displayName)
-            },
-            cancel: (account) =>
-              setRenameTarget((current) => (current?.id === account.id ? null : current))
-          }}
-          pause={chats ? pausedAccounts : undefined}
-          {...(signInControls ? { signIn: signInControls } : {})}
-        />
+        {chatsHere && !externallyManaged ? (
+          <AntigravityChatAuthRows owner={owner} onSaved={reread} />
+        ) : null}
+        {externallyManaged && state ? (
+          <div data-settings-row="" className="space-y-3 py-3">
+            <Label>{t('auto.components.settings.AccountsPane.94d351af4a', 'Accounts')}</Label>
+            <AccountCard
+              title={state.externallyManagedLabel ?? state.externallyManagedBy ?? ''}
+              tags={
+                state.externallyManagedBy ? (
+                  <AccountCardTag tone="runtime">{state.externallyManagedBy}</AccountCardTag>
+                ) : undefined
+              }
+              detail={
+                state.externallyManagedNote ? (
+                  <span className="min-w-0">{state.externallyManagedNote}</span>
+                ) : undefined
+              }
+            />
+          </div>
+        ) : (
+          <AntigravityAgyAccountRows
+            state={state}
+            error={error}
+            busy={busy}
+            windowsHost={windowsHost}
+            run={(action, accountId) => void run(action, accountId)}
+            reorder={
+              reorderEnabled && (ownerKind === 'local' || remoteCanReorder)
+                ? (ids) => void run('Reorder', ids)
+                : undefined
+            }
+            rename={{
+              editingId: renameTarget?.id ?? null,
+              pendingIds: renamingAccountIds,
+              start: setRenameTarget,
+              save: (account, displayName) => {
+                setRenameTarget((current) => (current?.id === account.id ? null : current))
+                handleRename(account, displayName)
+              },
+              cancel: (account) =>
+                setRenameTarget((current) => (current?.id === account.id ? null : current))
+            }}
+            pause={chats ? pausedAccounts : undefined}
+            {...(signInControls ? { signIn: signInControls } : {})}
+          />
+        )}
         {chats ? (
           <AntigravityAgyCliRow
             owner={owner}
@@ -321,7 +346,7 @@ export function AntigravityAccountsSection({
           />
         ) : null}
         {/* A server's own setting applies there; this window passes its choice along. */}
-        {owner.kind === 'local' && runtime === 'host' ? (
+        {owner.kind === 'local' && runtime === 'host' && !externallyManaged ? (
           <RunningSessionSwitchSetting
             copy={antigravityAccountSwitchCopy(t)}
             value={runningSessionsPolicy}

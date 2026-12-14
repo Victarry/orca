@@ -6,15 +6,25 @@ import { assertAntigravityChatAuthPublished } from './antigravity-chat-auth-publ
 import { agentPlatformEnvironment } from './antigravity-agent-platform-project'
 import { readAntigravityChatApiKey } from './antigravity-chat-api-key-store'
 import { antigravityUserHome } from './antigravity-chat-user-skills'
-import { isRecodeAntigravityHost } from './antigravity-external-store'
+import { isRecodeAntigravityHost, type AntigravityStoreOwner } from './antigravity-external-store'
+import { readPathEnv } from './antigravity-store-resolution'
 import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
 
 /** Credentials Orca supplies for the chat's account type, over what the launch environment has. */
 export async function antigravityChatAuthEnvironment(
   auth: AntigravityChatAuthConfig,
-  env: Readonly<Record<string, string>>
+  env: Readonly<Record<string, string>>,
+  options?: { executablePath?: string | null; resolvedOwner?: AntigravityStoreOwner }
 ): Promise<Record<string, string>> {
-  if (await isRecodeAntigravityHost({ homeDir: antigravityUserHome(env) })) {
+  const recodeManaged =
+    options?.resolvedOwner !== undefined
+      ? options.resolvedOwner === 'recode'
+      : await isRecodeAntigravityHost({
+          executablePath: options?.executablePath,
+          homeDir: antigravityUserHome(env),
+          searchPath: readPathEnv(env)
+        })
+  if (recodeManaged) {
     return {}
   }
   if (auth.method === 'gemini-api-key') {

@@ -63,6 +63,12 @@ export type AntigravityAccountState = {
   /** Host only: agy launches with AGY_ADC_AUTH, so it signs in with gcloud and leaves its Google
    *  login unrefreshed. Absent when unset and from older hosts. */
   agyAdcAuth?: true
+  /** Host only: external owner managing agy's login and storage (e.g. Recode). */
+  externallyManagedBy?: 'recode'
+  /** Short status label shown in Settings when Antigravity accounts are externally managed. */
+  externallyManagedLabel?: string
+  /** Detail message explaining why Orca account switching/sign-in is disabled. */
+  externallyManagedNote?: string
   /** WSL only: concrete distro that served the request (resolves "default distro" targets). */
   resolvedWslDistro?: string
 }

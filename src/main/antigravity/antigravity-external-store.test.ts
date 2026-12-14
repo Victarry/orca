@@ -109,6 +109,17 @@ if (agyArgs.includes('--version')) {
   process.stdout.write('1.5.17\\n')
   process.exit(0)
 }
+if (agyArgs[0] === 'models') {
+  process.stderr.write('Fetching available models...\\n')
+  process.stdout.write([
+    'gemini-4-neon-low\\tGemini 4 Neon (low)',
+    'gemini-4-neon-medium\\tGemini 4 Neon (medium)',
+    'gemini-4-neon-high\\tGemini 4 Neon (high)',
+    'gemini-4-neon-xhigh\\tGemini 4 Neon (xhigh)',
+    'claude-opus-5-5-high\\tClaude Opus 5.5 (high)'
+  ].join('\\n') + '\\n')
+  process.exit(0)
+}
 if (agyArgs[0] === 'acp') {
   const rl = readline.createInterface({ input: process.stdin })
   rl.on('line', (line) => {
@@ -628,7 +639,7 @@ describe.skipIf(process.platform === 'win32')('Antigravity Recode external store
     ).toBe('signedIn')
     expect(await readFile(sentinel, 'utf8')).toBe('do-not-delete')
 
-    // Model catalog probe and direct session discovery degrade cleanly without spawning dir flags.
+    // Model catalog probe runs `agy models` directly (no session/new, no dir flags); direct session discovery still rejects.
     const connectSession = vi.fn()
     const probe = createAcpModelCatalogProbe(ANTIGRAVITY_LAUNCH_SPEC, {
       resolveEnvironment: async () => recode.shellEnv,
@@ -636,9 +647,8 @@ describe.skipIf(process.platform === 'win32')('Antigravity Recode external store
       dataDirectory: recode.dataDir,
       connectSession
     })
-    await expect(probe(antigravityHostAccountHome(recode.homeDir))).rejects.toThrow(
-      RECODE_MODEL_DISCOVERY_UNSUPPORTED_MESSAGE
-    )
+    const discovered = await probe(antigravityHostAccountHome(recode.homeDir))
+    expect(discovered.models.some((model) => model.id === 'gemini-4-neon')).toBe(true)
     expect(connectSession).not.toHaveBeenCalled()
     await expect(
       agySessionModelDiscovery().argsInSessionFolder!(recode.dataDir, ['acp'], recode.shellEnv)

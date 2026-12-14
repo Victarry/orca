@@ -73,7 +73,8 @@ import {
 import { resolveAntigravityProcessCwd } from './antigravity-process-cwd'
 import { readAntigravityOwnHttpMcpServers } from './antigravity-own-mcp-servers'
 import { ANTIGRAVITY_SESSION_STORE_HOOKS } from './antigravity-session-store-hooks'
-import { isRecodeAntigravityHost } from './antigravity-external-store'
+import { isRecodeAntigravityHost, type AntigravityStoreOwner } from './antigravity-external-store'
+import { readPathEnv } from './antigravity-store-resolution'
 import { createAntigravityRecodeHostSpecResolver } from './antigravity-recode-launch-spec'
 
 // Chats and terminals share agy's conversation store when a chat runs the host's `agy acp`. A bare
@@ -107,6 +108,21 @@ function scrubAgyHostEnvironment(
   }
   return removed
 }
+
+const prepareAgyHostAccount =
+  (options?: {
+    executablePath?: string | null
+    resolvedOwner?: AntigravityStoreOwner
+  }): AcpLaunchSpec['account']['prepare'] =>
+  async (env, config, _assertCurrent, purpose, envToDelete) => {
+    if (savedChatAuthOverridesAgyHost(config)) {
+      return prepareAntigravityOverrideAuth(env, config, purpose)
+    }
+    if (purpose !== 'listing') {
+      await clearStaleAgyOverrideAuthState(env, config, envToDelete)
+    }
+    return restoreSelectedAntigravityAccount(env, envToDelete, options)
+  }
 
 // agy on its own home uses its own Google login by default and a saved API key or Agent Platform
 // method via ACP `authenticate`, which agy persists, so a Google chat clears it before launch.
@@ -170,15 +186,7 @@ const ANTIGRAVITY_AGY_LAUNCH_SPEC = {
     },
     // An agy still on a previous account may have written its login back over the selected one
     // (#50100); API-key and Agent Platform overrides verify their credentials without touching it.
-    prepare: async (env, config, _assertCurrent, purpose, envToDelete) => {
-      if (savedChatAuthOverridesAgyHost(config)) {
-        return prepareAntigravityOverrideAuth(env, config, purpose)
-      }
-      if (purpose !== 'listing') {
-        await clearStaleAgyOverrideAuthState(env, config, envToDelete)
-      }
-      return restoreSelectedAntigravityAccount(env, envToDelete)
-    }
+    prepare: prepareAgyHostAccount()
   },
   minimumVersions: [ANTIGRAVITY_HOST_ACP_MINIMUM_VERSION],
   installDirectories: ({ env, homePath }) => [
@@ -240,7 +248,8 @@ const ANTIGRAVITY_AGY_LAUNCH_SPEC = {
 
 const resolveAgyHostSpec = createAntigravityRecodeHostSpecResolver(
   ANTIGRAVITY_AGY_LAUNCH_SPEC,
-  scrubAgyHostEnvironment
+  scrubAgyHostEnvironment,
+  prepareAgyHostAccount
 )
 
 const ANTIGRAVITY_HOST_LAUNCH_SPEC = {
@@ -310,8 +319,9 @@ export const ANTIGRAVITY_LAUNCH_SPEC = {
     // The saved method alone picks the home, so nothing here waits on agy.
     select: async (input) =>
       (await isRecodeAntigravityHost({
-        executablePath: isAbsolute(input.command) ? input.command : undefined,
-        homeDir: input.homePath
+        executablePath: isAbsolute(input.command) ? input.command : null,
+        homeDir: input.homePath,
+        searchPath: readPathEnv(input.env)
       })) || antigravityChatRunsOnAgyHome(input.settings.antigravityChatAuth)
         ? antigravityHostAccountHome(input.homePath)
         : antigravityAgyOrcaAccountHome(input.stateDirectory),

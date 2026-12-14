@@ -27,6 +27,15 @@ import { withTimeout } from '../../../../../shared/concurrency/promise-timeout-f
 import { antigravityUsesFileStoreAsync } from '../../../../antigravity/native-file-credentials'
 import { envSelectsAgyAdcAuth } from '../../../../antigravity/antigravity-chat-credential'
 import { AGY_HOST_SELECTION } from '../../../../antigravity/agy-account-selection'
+import {
+  isRecodeAntigravityHost,
+  readAntigravityStoreOwnerEnv
+} from '../../../../antigravity/antigravity-external-store'
+import {
+  readPathEnv,
+  RECODE_ACCOUNT_MANAGED_LABEL,
+  RECODE_ACCOUNT_MANAGED_MESSAGE
+} from '../../../../antigravity/antigravity-store-resolution'
 import { retireAgySharedServers } from '../../../../antigravity/agy-direct-login-revision'
 import {
   resolveWslDefaultDistro,
@@ -37,7 +46,7 @@ const CHAT_BACKEND_WAIT_MS = 1_500
 const LAUNCH_HOME_WAIT_MS = 1_000
 
 /** The agy new chats on this host would run, found where launches look; bare when absent. */
-async function hostAgyInput(runtime: OrcaRuntimeService) {
+async function hostAgyInput(runtime: Pick<OrcaRuntimeService, 'requireStore'>) {
   const settings = runtime.requireStore().getSettings()
   const env = await resolveHostStructuredAgentLaunchEnvironment('antigravity', settings)
   // Someone is looking (a chat or Settings), so agy may be started once to answer.
@@ -46,18 +55,69 @@ async function hostAgyInput(runtime: OrcaRuntimeService) {
   })
 }
 
+/** Whether the host's Antigravity login/storage is externally managed by Recode. */
+export async function isHostAntigravityRecodeManaged(
+  runtime: Partial<Pick<OrcaRuntimeService, 'requireStore'>>,
+  input?: Awaited<ReturnType<typeof hostAgyInput>>
+): Promise<boolean> {
+  const explicit = readAntigravityStoreOwnerEnv()
+  if (explicit !== null) {
+    return explicit === 'recode'
+  }
+  const storeRuntime = runtime.requireStore ? { requireStore: runtime.requireStore } : null
+  const resolved =
+    input !== undefined
+      ? input
+      : storeRuntime
+        ? await withTimeout(
+            hostAgyInput(storeRuntime).catch(() => null),
+            CHAT_BACKEND_WAIT_MS,
+            null
+          )
+        : null
+  if (!resolved) {
+    return false
+  }
+  return isRecodeAntigravityHost({
+    executablePath: isAbsolute(resolved.command) ? resolved.command : null,
+    homeDir: resolved.homePath,
+    searchPath: readPathEnv(resolved.env)
+  })
+}
+
+export async function assertHostAntigravitySignInAllowed(
+  runtime: Partial<Pick<OrcaRuntimeService, 'requireStore'>>,
+  input?: Awaited<ReturnType<typeof hostAgyInput>>,
+  service?: { isManagedExternally: () => Promise<boolean> }
+): Promise<void> {
+  if (
+    (service && (await service.isManagedExternally())) ||
+    (await isHostAntigravityRecodeManaged(runtime, input))
+  ) {
+    throw new Error(RECODE_ACCOUNT_MANAGED_MESSAGE)
+  }
+}
+
 /** Where new chats on this host run, and agy's own sign-in for those on its home. */
 async function hostChatRoute(
   runtime: OrcaRuntimeService,
-  input?: Awaited<ReturnType<typeof hostAgyInput>>
+  input?: Awaited<ReturnType<typeof hostAgyInput>>,
+  recodeManaged?: boolean
 ) {
   const settings = runtime.requireStore().getSettings()
+  const agy = input === undefined ? await hostAgyInput(runtime) : input
+  const isRecode = recodeManaged ?? (await isHostAntigravityRecodeManaged(runtime, agy))
+  if (isRecode) {
+    return {
+      agy: agy ? await antigravityAgySignIn(agy) : ('unknown' as const),
+      orcaHome: false
+    }
+  }
   const orcaHome = !savedChatAuthIsPersonal(settings.antigravityChatAuth)
   // Enterprise runs on Orca's home but with agy's login, so its sign-in is read too.
   if (orcaHome && !savedChatAuthUsesAgyLogin(settings.antigravityChatAuth)) {
     return { agy: false as const, orcaHome }
   }
-  const agy = input === undefined ? await hostAgyInput(runtime) : input
   return { agy: agy ? await antigravityAgySignIn(agy) : ('unknown' as const), orcaHome }
 }
 
@@ -126,10 +186,11 @@ export async function withAntigravityChatBackend(
     null
   )
   const installed = input ? { agyInstalled: isAbsolute(input.command) } : {}
+  const recodeManaged = await isHostAntigravityRecodeManaged(runtime, input).catch(() => false)
   // A cold agy check takes seconds; the rows don't wait for it, and a later refresh shows it.
   const [route, adc] = await Promise.all([
     withTimeout(
-      hostChatRoute(runtime, input ?? undefined).catch(() => ({
+      hostChatRoute(runtime, input ?? undefined, recodeManaged).catch(() => ({
         agy: 'unknown' as const,
         orcaHome: false
       })),
@@ -142,7 +203,16 @@ export async function withAntigravityChatBackend(
       false
     )
   ])
-  const withAdc: AntigravityAccountState = adc ? { ...state, agyAdcAuth: true } : state
+  const baseState: AntigravityAccountState = recodeManaged
+    ? {
+        ...state,
+        restoresSelectionAtLaunch: undefined,
+        externallyManagedBy: 'recode',
+        externallyManagedLabel: RECODE_ACCOUNT_MANAGED_LABEL,
+        externallyManagedNote: RECODE_ACCOUNT_MANAGED_MESSAGE
+      }
+    : state
+  const withAdc: AntigravityAccountState = adc ? { ...baseState, agyAdcAuth: true } : baseState
   if (route === null) {
     return { ...withAdc, ...installed }
   }
@@ -153,7 +223,7 @@ export async function withAntigravityChatBackend(
     ...installed,
     chatUsesAgy: agy === 'signedIn',
     chatAgySignedOut: agy === 'signedOut',
-    ...(route.orcaHome ? { chatKeyOnAgy: true } : {}),
+    ...(route.orcaHome && !recodeManaged ? { chatKeyOnAgy: true } : {}),
     ...(version ? { chatAgyVersion: version } : {})
   }
 }

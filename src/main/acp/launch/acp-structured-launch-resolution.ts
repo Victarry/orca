@@ -1,12 +1,7 @@
-import {
-  antigravityChatAuthEnvironment,
-  launchAntigravityChatAuth
-} from '../../antigravity/antigravity-chat-auth-environment'
 import { resolveAcpVersionedSpec } from './acp-launch-version'
 import type { McpServer } from '../generated/acp-protocol.generated'
 import { botToolsOffInstruction } from '../../bots/bot-launch-tools'
 import { withSessionMcpToolsEnv } from '../../mcp-servers/session-mcp-tools'
-import { acpSpecRelays } from '../process/acp-relay-work-markers'
 import * as launchMcp from './acp-structured-launch-mcp'
 import {
   overlayEnvironmentVariables,
@@ -28,7 +23,6 @@ import type { AgentCliVersionReader } from '../../agent-launch/preflight/agent-c
 import type { StructuredAgentLaunchPartResolver } from '../../runtime/agent-session/launch/structured-agent-launch-composition'
 import type * as contract from './acp-launch-contract'
 import { resolveAcpLaunchCommand } from './acp-launch-command'
-import { keptRunningProviderRelayPid } from '../../provider-relay/app-provider-relays'
 import { homeBeforeFirstTurn } from './acp-launch-home-before-first-turn'
 import type { SavedProviderTurnReads } from '../../native-chat/agent-session-journal/journal-provider-turn-saved'
 import { resolveAcpLaunchResume } from '../session/start/acp-session-reopen-failure'
@@ -116,8 +110,10 @@ export type {
   AcpLaunchSettings
 } from './acp-launch-invocation'
 import {
+  finalizeAcpInvocationEnv,
   resolveAcpHostSpec,
   resolveAcpLaunchUserOverrides,
+  runAcpLaunchCommandWithKept,
   type AcpLaunchInvocation,
   type AcpLaunchInvocationDeps
 } from './acp-launch-invocation'
@@ -144,44 +140,37 @@ async function readAcpLaunchInvocation(
   assertStructuredAgentResolutionCurrent(deps.operation)
   const base = await deps.resolveEnvironment()
   assertStructuredAgentResolutionCurrent(deps.operation)
-  const baseSpec = await resolveAcpHostSpec(agentSpec, accountHome, base, deps)
-  const env: Record<string, string> = baseSpec.account.environment(
-    accountHome,
-    overlayEnvironmentVariables(base, deps.resolveLaunchEnv?.(baseSpec.agent), process.platform)
+  const overlaid = overlayEnvironmentVariables(
+    base,
+    deps.resolveLaunchEnv?.(agentSpec.agent),
+    process.platform
   )
   const commandSettings = deps.resolveCommandSettings?.()
-  const auth = launchAntigravityChatAuth(baseSpec, commandSettings?.antigravityChatAuth)
-  const spec = baseSpec.dialectForAuth
-    ? { ...baseSpec, dialect: baseSpec.dialectForAuth(auth) }
-    : baseSpec
-  const scrubbed = spec.scrubEnvironment?.(env, deps.inheritedEnv ?? process.env, auth) ?? []
-  const authEnv = auth ? await antigravityChatAuthEnvironment(auth, env) : undefined
-  if (auth) {
-    assertStructuredAgentResolutionCurrent(deps.operation)
-  }
-  const resolved = overlayLaunchEnvironment(
-    { env, envToDelete: scrubbed },
-    process.platform,
-    authEnv,
-    spec.env
+  const resolveCommand = (
+    targetSpec: contract.AcpLaunchSpec,
+    targetEnv: Readonly<Record<string, string>>
+  ) =>
+    runAcpLaunchCommandWithKept(targetSpec, deps.chat, () =>
+      resolveAcpLaunchCommand(targetSpec, targetEnv, { ...deps, commandSettings })
+    )
+  const { spec: baseSpec, command: hostCommand } = await resolveAcpHostSpec(
+    agentSpec,
+    accountHome,
+    overlaid,
+    deps,
+    commandSettings,
+    (targetSpec) => resolveCommand(targetSpec, overlaid)
   )
-  const kept =
-    deps.chat !== undefined &&
-    acpSpecRelays(spec) &&
-    keptRunningProviderRelayPid(deps.chat) !== null
-  let invocation: StructuredAgentCommand & { version?: string; kept?: contract.AcpKeptLaunch }
-  try {
-    invocation = {
-      ...resolveAcpLaunchCommand(spec, resolved.env, { ...deps, commandSettings }),
-      ...(kept ? { kept: 'running' } : {})
-    }
-  } catch (error) {
-    if (!kept) {
-      throw error
-    }
-    invocation = { command: spec.command, prefixArgs: [], kept: 'only' }
-  }
-  return { ...invocation, ...resolved, spec, ...(auth ? { antigravityChatAuth: auth } : {}) }
+  const finalized = await finalizeAcpInvocationEnv(
+    baseSpec,
+    accountHome,
+    overlaid,
+    deps,
+    commandSettings,
+    hostCommand
+  )
+  const invocation = hostCommand ?? resolveCommand(finalized.spec, finalized.env)
+  return { ...invocation, ...finalized }
 }
 
 export function acpStructuredLaunchPart(

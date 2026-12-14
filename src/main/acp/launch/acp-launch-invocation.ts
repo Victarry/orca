@@ -1,4 +1,5 @@
 // What a chat's or probe's launch runs, and what resolving it reads.
+import { isAbsolute } from 'node:path'
 import {
   assertStructuredAgentResolutionCurrent,
   type StructuredAgentCommand,
@@ -7,17 +8,28 @@ import {
 } from '../../native-chat/agent-launch/structured-agent-command-resolution'
 import type { AntigravityChatAuthConfig } from '../../../shared/agent-accounts/antigravity/antigravity-chat-auth-config'
 import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
+import { overlayLaunchEnvironment } from '../../../shared/shell/launch/environment-overlay'
 import type { StructuredAgentLaunchBasis } from '../../runtime/agent-session/launch/structured-agent-launch-composition'
 import { withoutCallerIdentity } from '../../runtime/agent-session/environment/structured-session-child-env'
 import type { AgentSessionAccountHome } from '../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
+import {
+  antigravityChatAuthEnvironment,
+  launchAntigravityChatAuth
+} from '../../antigravity/antigravity-chat-auth-environment'
+import { keptRunningProviderRelayPid } from '../../provider-relay/app-provider-relays'
+import { acpSpecRelays } from '../process/acp-relay-work-markers'
 import { acpLaunchSpecForAccount } from './acp-launch-command'
 import type { AcpKeptLaunch, AcpLaunchSpec } from './acp-launch-contract'
 import type { AcpStructuredLaunchPartDeps } from './acp-structured-launch-resolution'
 
 export type AcpHostSpecResolutionInput = {
   accountHome: AgentSessionAccountHome
-  /** Host base environment before per-session/project launch overlays. */
+  /** Account-selected spec prior to host specialization. */
+  accountSpec?: AcpLaunchSpec
+  /** Launch environment after per-agent overlays (host OWNER env is still read only from process.env). */
   env: Readonly<Record<string, string>>
+  /** Executable resolved once for this launch (`null` when not found on PATH/install dirs). */
+  executablePath?: string | null
   homePath?: string
   dataDirectory: string
   chat?: string
@@ -26,37 +38,93 @@ export type AcpHostSpecResolutionInput = {
   resolveCommand?: AcpStructuredLaunchPartDeps['resolveCommand']
 }
 
+export function runAcpLaunchCommandWithKept(
+  spec: AcpLaunchSpec,
+  chat: string | undefined,
+  resolve: () => StructuredAgentCommand & { version?: string }
+): StructuredAgentCommand & { version?: string; kept?: AcpKeptLaunch } {
+  const kept =
+    chat !== undefined && acpSpecRelays(spec) && keptRunningProviderRelayPid(chat) !== null
+  try {
+    return { ...resolve(), ...(kept ? { kept: 'running' } : {}) }
+  } catch (error) {
+    if (!kept) {
+      throw error
+    }
+    return { command: spec.command, prefixArgs: [], kept: 'only' }
+  }
+}
+
 export async function resolveAcpHostSpec(
   agentSpec: AcpLaunchSpec,
   accountHome: AgentSessionAccountHome,
   env: Readonly<Record<string, string>>,
   deps: Pick<
     AcpLaunchInvocationDeps,
-    | 'operation'
-    | 'chat'
-    | 'resumeNativeId'
-    | 'homePath'
-    | 'dataDirectory'
-    | 'resolveCommand'
-    | 'resolveCommandSettings'
-  >
-): Promise<AcpLaunchSpec> {
-  const spec = acpLaunchSpecForAccount(agentSpec, accountHome)
-  if (!spec.resolveHostSpec) {
-    return spec
+    'operation' | 'chat' | 'resumeNativeId' | 'homePath' | 'dataDirectory' | 'resolveCommand'
+  >,
+  commandSettings: AcpLaunchSettings | undefined,
+  resolveCommand: (
+    spec: AcpLaunchSpec
+  ) => StructuredAgentCommand & { version?: string; kept?: AcpKeptLaunch }
+): Promise<{
+  spec: AcpLaunchSpec
+  command?: StructuredAgentCommand & { version?: string; kept?: AcpKeptLaunch }
+}> {
+  const accountSpec = acpLaunchSpecForAccount(agentSpec, accountHome)
+  if (!accountSpec.resolveHostSpec) {
+    return { spec: accountSpec }
   }
-  const resolved = await spec.resolveHostSpec({
+  const command = resolveCommand(accountSpec)
+  const resolved = await accountSpec.resolveHostSpec({
     accountHome,
+    accountSpec,
     env,
+    executablePath: isAbsolute(command.command) ? command.command : null,
     homePath: deps.homePath,
     dataDirectory: deps.dataDirectory,
     chat: deps.chat,
     resumeNativeId: deps.resumeNativeId,
-    commandSettings: deps.resolveCommandSettings?.(),
+    commandSettings,
     resolveCommand: deps.resolveCommand
   })
   assertStructuredAgentResolutionCurrent(deps.operation)
-  return resolved ?? spec
+  return { spec: resolved ?? accountSpec, command }
+}
+
+export async function finalizeAcpInvocationEnv(
+  baseSpec: AcpLaunchSpec,
+  accountHome: AgentSessionAccountHome,
+  overlaid: Record<string, string>,
+  deps: Pick<AcpLaunchInvocationDeps, 'operation' | 'inheritedEnv'>,
+  commandSettings: AcpLaunchSettings | undefined,
+  hostCommand?: StructuredAgentCommand
+) {
+  const env: Record<string, string> = baseSpec.account.environment(accountHome, overlaid)
+  const auth = launchAntigravityChatAuth(baseSpec, commandSettings?.antigravityChatAuth)
+  const spec = baseSpec.dialectForAuth
+    ? { ...baseSpec, dialect: baseSpec.dialectForAuth(auth) }
+    : baseSpec
+  const scrubbed = spec.scrubEnvironment?.(env, deps.inheritedEnv ?? process.env, auth) ?? []
+  const authEnv = auth
+    ? await antigravityChatAuthEnvironment(auth, env, {
+        executablePath: hostCommand
+          ? isAbsolute(hostCommand.command)
+            ? hostCommand.command
+            : null
+          : undefined
+      })
+    : undefined
+  if (auth) {
+    assertStructuredAgentResolutionCurrent(deps.operation)
+  }
+  const resolved = overlayLaunchEnvironment(
+    { env, envToDelete: scrubbed },
+    process.platform,
+    authEnv,
+    spec.env
+  )
+  return { ...resolved, spec, ...(auth ? { antigravityChatAuth: auth } : {}) }
 }
 
 export type AcpLaunchSettings = StructuredAgentCommandSettings &

@@ -16,6 +16,7 @@ import {
   type AntigravityLaunchRestore
 } from './native-account-service'
 import { antigravitySignInHoldsNativeLogin } from './antigravity-chat-sign-in'
+import { isRecodeAntigravityHost } from './antigravity-external-store'
 
 let service: AntigravityAccountService | null = null
 const wslServices = new Map<string, AntigravityAccountService>()
@@ -36,7 +37,10 @@ export function getAntigravityAccountVaultPath(wslDistro?: string): string {
 function createService(
   backend: AntigravityCredentialBackend,
   vaultPath: string,
-  host?: { launchRestore?: AntigravityLaunchRestore }
+  host?: {
+    launchRestore?: AntigravityLaunchRestore
+    isExternallyManaged?: () => Promise<boolean>
+  }
 ) {
   const store = createEncryptedAntigravityAccountStore(vaultPath, backend.parse)
   const launchRestore = host?.launchRestore
@@ -47,7 +51,8 @@ function createService(
     undefined,
     undefined,
     launchRestore,
-    () => accountSwitchingEnabled()
+    () => accountSwitchingEnabled(),
+    host?.isExternallyManaged
   )
 }
 
@@ -104,10 +109,14 @@ export async function getAntigravityAccountService(
   if (target.wslDistro) {
     throw new Error('An Antigravity host account target cannot name a WSL distro.')
   }
+  const hostHome = getAppEnvironment().getPath('home')
   service ??= createService(
-    createAntigravityHostCredentialBackend(getAppEnvironment().getPath('home')),
+    createAntigravityHostCredentialBackend(hostHome),
     getAntigravityAccountVaultPath(),
-    { launchRestore: { signInHoldsLogin: antigravitySignInHoldsNativeLogin } }
+    {
+      launchRestore: { signInHoldsLogin: antigravitySignInHoldsNativeLogin },
+      isExternallyManaged: () => isRecodeAntigravityHost({ homeDir: hostHome })
+    }
   )
   return service
 }

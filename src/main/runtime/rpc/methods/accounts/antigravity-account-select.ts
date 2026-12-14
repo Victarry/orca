@@ -5,6 +5,8 @@ import type { AntigravityAccountSelectResult } from '../../../../../shared/agent
 import { getAntigravityAccountService } from '../../../../antigravity/native-account-host'
 import { antigravityChatSignIn } from '../../../../antigravity/antigravity-chat-account'
 import { antigravitySignInHoldsNativeLogin } from '../../../../antigravity/antigravity-chat-sign-in'
+import { readAntigravityStoreOwnerEnv } from '../../../../antigravity/antigravity-external-store'
+import { RECODE_ACCOUNT_MANAGED_MESSAGE } from '../../../../antigravity/antigravity-store-resolution'
 import { AGY_HOST_SELECTION } from '../../../../antigravity/agy-account-selection'
 import { retireAgySharedServers } from '../../../../antigravity/agy-direct-login-revision'
 import {
@@ -34,6 +36,12 @@ export async function selectAntigravityAccount(
 ): Promise<AntigravityAccountSelectResult> {
   const { target, accountId, answersAsk } = params
   const service = await getAntigravityAccountService(target)
+  if (
+    target.runtime === 'host' &&
+    ((await service.isManagedExternally()) || readAntigravityStoreOwnerEnv() === 'recode')
+  ) {
+    throw new Error(RECODE_ACCOUNT_MANAGED_MESSAGE)
+  }
   if (answersAsk) {
     return answerAntigravityTerminalsAsk(runtime, target, accountId, service)
   }

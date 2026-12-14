@@ -68,6 +68,7 @@ const agySignInHost = (runtime: OrcaRuntimeService): chatSignIn.AntigravityChatS
       getProfileUserDataPath(),
       settings
     )
+    await chatBackend.assertHostAntigravitySignInAllowed(runtime, input)
     if (!input || !isAbsolute(input.command)) {
       throw new Error('agy is not installed on this host. Install it, then sign in again.')
     }
@@ -209,11 +210,12 @@ export const ANTIGRAVITY_ACCOUNT_METHODS = [
     params: paramsSchema.AntigravityChatSignInStartParams,
     handler: async ({ intent }, ctx) => {
       const owner = signInOwner(ctx)
+      const hostAccounts = await getAntigravityAccountService({ runtime: 'host' })
+      await chatBackend.assertHostAntigravitySignInAllowed(ctx.runtime, undefined, hostAccounts)
       // Adding an account replaces agy's login, so the one it has is saved first, without an email
       // when Google won't name it; a failed save refuses the sign-in rather than lose that login.
       if (intent === 'changeAccount') {
-        const accounts = await getAntigravityAccountService({ runtime: 'host' })
-        let held = await accounts.listAccounts()
+        let held = await hostAccounts.listAccounts()
         const current = held.currentAccount
         // One Google won't name that expired with nothing to renew it can't sign in again: kept, it
         // would only be a row that never works. Already saved, it is still the one replaced.
@@ -223,7 +225,7 @@ export const ANTIGRAVITY_ACCOUNT_METHODS = [
           current.cannotRefresh &&
           current.expiredAt !== undefined
         if (current && !dead) {
-          held = await accounts.addCurrentAccount({ keepUnidentified: true })
+          held = await hostAccounts.addCurrentAccount({ keepUnidentified: true })
         }
         const replacing =
           current && held.activeAccountId && held.activeAccountId === held.selectedAccountId

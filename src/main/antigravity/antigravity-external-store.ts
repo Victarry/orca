@@ -61,29 +61,28 @@ export type AntigravityStoreOwnerFs = {
   readFile: (path: string, encoding: 'utf8') => Promise<string>
 }
 
+type ResolveExecutableInput = {
+  env: NodeJS.ProcessEnv
+  homeDir: string
+  platform: NodeJS.Platform
+  searchPath?: string
+}
+
 export type ResolveAntigravityStoreOwnerOptions = {
   /** Host process env (defaults to process.env). Never pass chat/project env here. */
   env?: NodeJS.ProcessEnv
-  /** Already-resolved host executable path, when known by the caller. */
+  /** Already-resolved host executable path (`null` means already searched and not found). */
   executablePath?: string | null
+  /** Launch PATH searched for `agy` only (never used for OWNER or RECODE_HOME). */
+  searchPath?: string
   /** Host user home directory (defaults to host env HOME/USERPROFILE or os.homedir()). */
   homeDir?: string
   platform?: NodeJS.Platform
-  resolveExecutablePath?: (input: {
-    env: NodeJS.ProcessEnv
-    homeDir: string
-    platform: NodeJS.Platform
-  }) => Promise<string | null>
+  resolveExecutablePath?: (input: ResolveExecutableInput) => Promise<string | null>
   fs?: Partial<AntigravityStoreOwnerFs>
 }
 
-const DEFAULT_FS: AntigravityStoreOwnerFs = {
-  lstat: (path) => lstat(path),
-  stat: (path) => stat(path),
-  readlink: (path) => readlink(path),
-  realpath: (path) => realpath(path),
-  readFile: (path, encoding) => readFile(path, encoding)
-}
+const DEFAULT_FS: AntigravityStoreOwnerFs = { lstat, stat, readlink, realpath, readFile }
 
 function readEnvCaseInsensitive(env: NodeJS.ProcessEnv, key: string): string | undefined {
   if (env[key] !== undefined) {
@@ -188,14 +187,15 @@ export function isRecodeAgyWrapperScript(content: string): boolean {
 }
 
 async function defaultResolveAgyExecutable(
-  input: { env: NodeJS.ProcessEnv; homeDir: string; platform: NodeJS.Platform },
+  input: ResolveExecutableInput,
   fsOps: AntigravityStoreOwnerFs
 ): Promise<string | null> {
-  const { env, homeDir, platform } = input
+  const { env, homeDir, platform, searchPath } = input
   const pathApi = platform === 'win32' ? win32 : posix
   const delimiter = platform === 'win32' ? ';' : ':'
   const pathValue =
-    platform === 'win32' ? (readEnvCaseInsensitive(env, 'PATH') ?? '') : (env.PATH ?? '')
+    searchPath ??
+    (platform === 'win32' ? (readEnvCaseInsensitive(env, 'PATH') ?? '') : (env.PATH ?? ''))
   const searchDirs = [
     ...new Set([
       ...pathValue
@@ -251,6 +251,9 @@ async function isRecodeAgyExecutable(
   if (!entry) {
     return false
   }
+  if (entry.isFile() && RECODE_SYMLINK_BASENAME_RE.test(pathApi.basename(executablePath))) {
+    return true
+  }
   if (entry.isSymbolicLink()) {
     const realTarget = await fsOps.realpath(executablePath).catch(() => null)
     if (realTarget && RECODE_SYMLINK_BASENAME_RE.test(pathApi.basename(realTarget))) {
@@ -284,13 +287,16 @@ export async function resolveAntigravityStoreOwner(
   if (!(await isGeminiDirInRecodeHarness(homeDir, hostEnv, fsOps, platform))) {
     return 'standard'
   }
+  if (options.executablePath === null) {
+    return 'standard'
+  }
   const pathApi = platform === 'win32' ? win32 : posix
   const resolvedExecutable =
     options.executablePath && pathApi.isAbsolute(options.executablePath)
       ? options.executablePath
       : await (
           options.resolveExecutablePath ?? ((input) => defaultResolveAgyExecutable(input, fsOps))
-        )({ env: hostEnv, homeDir, platform }).catch(() => null)
+        )({ env: hostEnv, homeDir, platform, searchPath: options.searchPath }).catch(() => null)
   if (!resolvedExecutable) {
     return 'standard'
   }

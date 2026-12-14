@@ -24,6 +24,7 @@ import {
 } from './antigravity-agy-orca-home-environment'
 import { antigravityUserHome } from './antigravity-chat-user-skills'
 import { isRecodeAntigravityHost, readAntigravityStoreOwnerEnv } from './antigravity-external-store'
+import { readPathEnv } from './antigravity-store-resolution'
 import { antigravityCanonicalAppDataDir } from './antigravity-session-store'
 
 /** A naming run for a chat on agy's own home or one Orca owns, signed in as that chat is. */
@@ -73,8 +74,13 @@ export async function admitsAntigravityNaming(
   const user = antigravityUserHome(launch.env)
   if (
     await isRecodeAntigravityHost({
-      executablePath: launch.command && isAbsolute(launch.command) ? launch.command : undefined,
-      homeDir: user
+      executablePath: launch.command
+        ? isAbsolute(launch.command)
+          ? launch.command
+          : null
+        : undefined,
+      homeDir: user,
+      searchPath: readPathEnv(launch.env)
     })
   ) {
     return false

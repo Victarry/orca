@@ -9,8 +9,10 @@ import { antigravityUserHome } from './antigravity-chat-user-skills'
 import { savedChatAuthIsPersonal, savedChatAuthOverridesAgyHost } from './antigravity-chat-route'
 import {
   isRecodeAntigravityHost,
-  RECODE_MODEL_DISCOVERY_UNSUPPORTED_MESSAGE
+  RECODE_MODEL_DISCOVERY_UNSUPPORTED_MESSAGE,
+  type AntigravityStoreOwner
 } from './antigravity-external-store'
+import { readPathEnv } from './antigravity-store-resolution'
 
 const AGY_DIR_OPTIONS = [
   '--gemini-dir',
@@ -24,7 +26,10 @@ const AGY_DIR_OPTIONS = [
 ] as const
 
 /** Session-based model discovery for agy: lists in a disposable folder without touching chat history. */
-export function agySessionModelDiscovery(pinnedHome?: string): AcpSessionModelDiscovery {
+export function agySessionModelDiscovery(
+  pinnedHome?: string,
+  storeBinding?: { resolvedOwner?: AntigravityStoreOwner; executablePath?: string | null }
+): AcpSessionModelDiscovery {
   return {
     kind: 'session',
     listingNamesConfiguredModel: false,
@@ -33,7 +38,15 @@ export function agySessionModelDiscovery(pinnedHome?: string): AcpSessionModelDi
     createSessionFolder: agyDiscoveryFolder,
     argsInSessionFolder: async (folder, args, env, options) => {
       const userHome = antigravityUserHome(env)
-      if (await isRecodeAntigravityHost({ homeDir: userHome })) {
+      const recodeManaged =
+        storeBinding?.resolvedOwner !== undefined
+          ? storeBinding.resolvedOwner === 'recode'
+          : await isRecodeAntigravityHost({
+              executablePath: storeBinding?.executablePath,
+              homeDir: userHome,
+              searchPath: readPathEnv(env)
+            })
+      if (recodeManaged) {
         throw new Error(RECODE_MODEL_DISCOVERY_UNSUPPORTED_MESSAGE)
       }
       const kept = removeAgentArgOption('antigravity', args, AGY_DIR_OPTIONS, undefined, 'required')

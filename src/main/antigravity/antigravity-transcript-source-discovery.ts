@@ -17,6 +17,7 @@ import {
 import type { StructuredAgentSessionGoneRun } from '../native-chat/agent-session-wire/host/structured-agent-session-conversation-open'
 import { isAntigravityAgyOrcaAccountHome } from './antigravity-agy-orca-home'
 import { isRecodeAntigravityHost } from './antigravity-external-store'
+import { hasUnreadableCanonicalAntigravityTranscript } from './antigravity-store-resolution'
 import { isAntigravityHostAccountHome } from './antigravity-host-acp'
 import { getProfileUserDataPath } from '../orca-profiles/profile-storage-paths'
 import {
@@ -174,75 +175,16 @@ async function probeLogsDir(
   }
 }
 
-export async function findAntigravityTranscriptSource(
-  record: StructuredAgentSessionGoneRun['record'],
+async function probeLogDirs(
+  dirs: readonly string[],
   providerSessionId: string,
+  primaryDir: string | undefined,
   signal: AbortSignal
 ): Promise<FindAntigravityTranscriptResult> {
-  const logDirs: string[] = []
-  const seenDirs = new Set<string>()
-  const addLogsDir = (appDataDir: string) => {
-    const logs = join(appDataDir, 'brain', providerSessionId, '.system_generated', 'logs')
-    if (!seenDirs.has(logs)) {
-      seenDirs.add(logs)
-      logDirs.push(logs)
-    }
-  }
-  const userDataPath = getProfileUserDataPath()
-  const homes = [record.launchedAccount?.accountHome, record.accountHome].filter(
-    (home): home is LegacyAgentSessionAccountHome =>
-      Boolean(home && isLegacyAgentSessionAccountHome(home) && home.path.trim())
-  )
-  const hostHome = homes.find(isAntigravityHostAccountHome) ?? homes[0]
-  const recodeManaged = hostHome
-    ? await isRecodeAntigravityHost({ homeDir: dirname(hostHome.path.trim()) })
-    : false
-  const addSlots = () => {
-    if (!record.sessionId) {
-      return
-    }
-    addLogsDir(antigravitySessionSlotDir(userDataPath, record.sessionId))
-    for (const home of homes) {
-      addLogsDir(
-        resolveAntigravitySessionSlot(userDataPath, record.sessionId, home.path.trim()).slotDir
-      )
-    }
-  }
-  const addCanonicals = () => {
-    for (const home of homes) {
-      const trimmed = home.path.trim()
-      const primary = isAntigravityAgyOrcaAccountHome(home) ? ANTIGRAVITY_ACP_HOME : AGY_CLI_HOME
-      const fallback = primary === ANTIGRAVITY_ACP_HOME ? AGY_CLI_HOME : ANTIGRAVITY_ACP_HOME
-      for (const appDataDir of [primary, fallback]) {
-        addLogsDir(join(trimmed, appDataDir))
-      }
-    }
-  }
-  if (recodeManaged) {
-    addCanonicals()
-    addSlots()
-  } else {
-    if (record.sessionId) {
-      addLogsDir(antigravitySessionSlotDir(userDataPath, record.sessionId))
-    }
-    for (const home of homes) {
-      const trimmed = home.path.trim()
-      if (record.sessionId) {
-        addLogsDir(resolveAntigravitySessionSlot(userDataPath, record.sessionId, trimmed).slotDir)
-      }
-      const primary = isAntigravityAgyOrcaAccountHome(home) ? ANTIGRAVITY_ACP_HOME : AGY_CLI_HOME
-      const fallback = primary === ANTIGRAVITY_ACP_HOME ? AGY_CLI_HOME : ANTIGRAVITY_ACP_HOME
-      for (const appDataDir of [primary, fallback]) {
-        addLogsDir(join(trimmed, appDataDir))
-      }
-    }
-  }
-
-  // Prefer full transcripts across all candidate dirs; keep probing past an oversized full candidate
-  // before falling back, and never let a compact source override an oversized full transcript.
+  // Prefer full transcripts across candidate dirs; never let compact mask an oversized full source.
   let oversizedFull: Extract<FindAntigravityTranscriptResult, { kind: 'too-large' }> | null = null
-  for (const [index, logs] of logDirs.entries()) {
-    const result = await probeLogsDir(logs, providerSessionId, true, index === 0, signal)
+  for (const logs of dirs) {
+    const result = await probeLogsDir(logs, providerSessionId, true, logs === primaryDir, signal)
     if (result?.kind === 'found') {
       return result
     }
@@ -255,7 +197,7 @@ export async function findAntigravityTranscriptSource(
   }
   let oversizedCompact: Extract<FindAntigravityTranscriptResult, { kind: 'too-large' }> | null =
     null
-  for (const logs of logDirs) {
+  for (const logs of dirs) {
     const result = await probeLogsDir(logs, providerSessionId, false, false, signal)
     if (result?.kind === 'found') {
       return result
@@ -265,4 +207,77 @@ export async function findAntigravityTranscriptSource(
     }
   }
   return oversizedCompact ?? { kind: 'missing' }
+}
+
+export async function findAntigravityTranscriptSource(
+  record: StructuredAgentSessionGoneRun['record'],
+  providerSessionId: string,
+  signal: AbortSignal
+): Promise<FindAntigravityTranscriptResult> {
+  const seenDirs = new Set<string>()
+  const addLogsDirTo = (target: string[], appDataDir: string) => {
+    const logs = join(appDataDir, 'brain', providerSessionId, '.system_generated', 'logs')
+    if (!seenDirs.has(logs)) {
+      seenDirs.add(logs)
+      target.push(logs)
+    }
+  }
+  const userDataPath = getProfileUserDataPath()
+  const homes = [record.launchedAccount?.accountHome, record.accountHome].filter(
+    (home): home is LegacyAgentSessionAccountHome =>
+      Boolean(home && isLegacyAgentSessionAccountHome(home) && home.path.trim())
+  )
+  const hostHome = homes.find(isAntigravityHostAccountHome) ?? homes[0]
+  const recodeManaged = hostHome
+    ? await isRecodeAntigravityHost({ homeDir: dirname(hostHome.path.trim()) })
+    : false
+  const addCanonicals = (target: string[]) => {
+    for (const home of homes) {
+      const trimmed = home.path.trim()
+      const primary = isAntigravityAgyOrcaAccountHome(home) ? ANTIGRAVITY_ACP_HOME : AGY_CLI_HOME
+      const fallback = primary === ANTIGRAVITY_ACP_HOME ? AGY_CLI_HOME : ANTIGRAVITY_ACP_HOME
+      addLogsDirTo(target, join(trimmed, primary))
+      addLogsDirTo(target, join(trimmed, fallback))
+    }
+  }
+  if (recodeManaged) {
+    const canonicalDirs: string[] = []
+    const slotDirs: string[] = []
+    addCanonicals(canonicalDirs)
+    if (record.sessionId) {
+      addLogsDirTo(slotDirs, antigravitySessionSlotDir(userDataPath, record.sessionId))
+      for (const home of homes) {
+        addLogsDirTo(
+          slotDirs,
+          resolveAntigravitySessionSlot(userDataPath, record.sessionId, home.path.trim()).slotDir
+        )
+      }
+    }
+    const canonical = await probeLogDirs(canonicalDirs, providerSessionId, canonicalDirs[0], signal)
+    if (canonical.kind !== 'missing') {
+      return canonical
+    }
+    if (await hasUnreadableCanonicalAntigravityTranscript(canonicalDirs, signal)) {
+      return { kind: 'missing' }
+    }
+    return probeLogDirs(slotDirs, providerSessionId, undefined, signal)
+  }
+  const logDirs: string[] = []
+  if (record.sessionId) {
+    addLogsDirTo(logDirs, antigravitySessionSlotDir(userDataPath, record.sessionId))
+  }
+  for (const home of homes) {
+    const trimmed = home.path.trim()
+    if (record.sessionId) {
+      addLogsDirTo(
+        logDirs,
+        resolveAntigravitySessionSlot(userDataPath, record.sessionId, trimmed).slotDir
+      )
+    }
+    const primary = isAntigravityAgyOrcaAccountHome(home) ? ANTIGRAVITY_ACP_HOME : AGY_CLI_HOME
+    const fallback = primary === ANTIGRAVITY_ACP_HOME ? AGY_CLI_HOME : ANTIGRAVITY_ACP_HOME
+    addLogsDirTo(logDirs, join(trimmed, primary))
+    addLogsDirTo(logDirs, join(trimmed, fallback))
+  }
+  return probeLogDirs(logDirs, providerSessionId, logDirs[0], signal)
 }

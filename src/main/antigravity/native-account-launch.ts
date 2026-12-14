@@ -1,10 +1,9 @@
-import { isAbsolute } from 'node:path'
 import { credentialFileExists } from '../credentials/credential-file-io'
 import { recognizeAgentProcessFromCommandLine } from '../../shared/agent-status/process/agent-process-recognition'
 import type { AntigravityTerminalAccountNotice } from '../../shared/agent-session/lifecycle/agent-session-resume'
 import { envSelectsAgyAdcAuth, envValue } from './antigravity-chat-credential'
-import { antigravityUserHome } from './antigravity-chat-user-skills'
-import { isRecodeAntigravityHost } from './antigravity-external-store'
+import type { AntigravityStoreOwner } from './antigravity-external-store'
+import { isRecodeAntigravityCommandLaunch } from './antigravity-store-resolution'
 import { getAntigravityAccountService, getAntigravityAccountVaultPath } from './native-account-host'
 import { AntigravityLaunchRestoreError } from './native-account-login-view'
 import { AGY_HOST_SELECTION, type AgyPreparedLogin } from './agy-account-selection'
@@ -74,6 +73,8 @@ export async function prepareAntigravityAccountForLaunch(args: {
   skipNotePane?: boolean
   /** Skip credential-authority re-check when the caller already verified it for this launch env. */
   authorityVerified?: boolean
+  /** Pre-resolved store owner when the caller already classified the launch binary. */
+  resolvedOwner?: AntigravityStoreOwner
 }): Promise<string | null | undefined> {
   // Client snapshots never select accounts for a relay or a client-selected distro.
   if (args.connectionId || args.isWsl) {
@@ -97,9 +98,10 @@ export async function prepareAntigravityAccountForLaunch(args: {
   if (
     agent !== 'antigravity' ||
     envSelectsAgyAdcAuth(env) ||
-    (await isRecodeAntigravityHost({
-      executablePath: args.command && isAbsolute(args.command) ? args.command : undefined,
-      homeDir: antigravityUserHome(env)
+    (await isRecodeAntigravityCommandLaunch({
+      env,
+      command: args.command,
+      resolvedOwner: args.resolvedOwner
     }))
   ) {
     notePane()
@@ -170,15 +172,24 @@ export async function restoreSelectedAntigravityAccount(
     source?: 'chat' | 'terminal'
     skipNotePane?: boolean
     authorityVerified?: boolean
+    executablePath?: string | null
+    resolvedOwner?: AntigravityStoreOwner
   }
 ): Promise<AgyPreparedLogin | { foreign: true }> {
+  let resolvedOwner = options?.resolvedOwner
   if (!options?.authorityVerified) {
     const launchEnv = mergeLaunchEnv({ env, envIsComplete: options?.envIsComplete, envToDelete })
     // Decided first: whether saved accounts name this launch's login at all.
     // agy with AGY_ADC_AUTH or Recode external storage ignores the host Google login.
+    const recodeManaged = await isRecodeAntigravityCommandLaunch({
+      env: launchEnv,
+      executablePath: options?.executablePath,
+      resolvedOwner
+    })
+    resolvedOwner ??= recodeManaged ? 'recode' : 'standard'
     if (
       envSelectsAgyAdcAuth(launchEnv) ||
-      (await isRecodeAntigravityHost({ homeDir: antigravityUserHome(launchEnv) })) ||
+      recodeManaged ||
       (await agyLaunchIsForeign(launchEnv, { envToDelete }))
     ) {
       return { foreign: true }
@@ -190,6 +201,8 @@ export async function restoreSelectedAntigravityAccount(
     const found = await prepareAntigravityAccountForLaunch({
       launchAgent: 'antigravity',
       env: { ...env },
+      ...(options?.executablePath ? { command: options.executablePath } : {}),
+      ...(resolvedOwner ? { resolvedOwner } : {}),
       ...(options?.envIsComplete ? { envIsComplete: true } : {}),
       ...(envToDelete?.length ? { envToDelete } : {}),
       ...(options?.skipNotePane ? { skipNotePane: true } : {}),
@@ -239,10 +252,7 @@ export async function prepareAntigravityAccountForTerminalLaunch(args: {
   }
   if (
     envSelectsAgyAdcAuth(launchEnv) ||
-    (await isRecodeAntigravityHost({
-      executablePath: args.command && isAbsolute(args.command) ? args.command : undefined,
-      homeDir: antigravityUserHome(launchEnv)
-    }))
+    (await isRecodeAntigravityCommandLaunch({ env: launchEnv, command: args.command }))
   ) {
     return { foreign: true }
   }
@@ -261,7 +271,8 @@ export async function prepareAntigravityAccountForTerminalLaunch(args: {
     envIsComplete: args.envIsComplete,
     source: 'terminal',
     skipNotePane: true,
-    authorityVerified: true
+    authorityVerified: true,
+    resolvedOwner: 'standard'
   })
 }
 

@@ -4,6 +4,7 @@ import { dirname, isAbsolute } from 'node:path'
 import { agyDiscoveryFolder, agyDiscoveryHomeArgs } from './agy-discovery-home'
 import { antigravityUserHome } from './antigravity-chat-user-skills'
 import { isRecodeAntigravityHost, stripAntigravityDirFlags } from './antigravity-external-store'
+import { readPathEnv } from './antigravity-store-resolution'
 import {
   createAcpAgentConnection,
   type AcpAgentConnection
@@ -57,8 +58,9 @@ async function initializeFromDisposableFolder(
       home.homePath ??
       (home.sourceHome ? dirname(home.sourceHome) : antigravityUserHome(launch.env))
     const recodeManaged = await isRecodeAntigravityHost({
-      executablePath: isAbsolute(launch.command) ? launch.command : undefined,
-      homeDir
+      executablePath: isAbsolute(launch.command) ? launch.command : null,
+      homeDir,
+      searchPath: readPathEnv(launch.env)
     })
     // In Recode mode, never pass --gemini-dir/--app-data-dir; folder.path is only a disposable cwd.
     const args = recodeManaged
