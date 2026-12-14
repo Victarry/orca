@@ -91,9 +91,10 @@ export async function hasUnreadableCanonicalAntigravityTranscript(
   signal: AbortSignal
 ): Promise<boolean> {
   for (const logs of canonicalDirs) {
-    // `logs` is `<appDataDir>/brain/<providerSessionId>/.system_generated/logs`.
+    // `logs` is `<accountRoot>/<appDataFolder>/brain/<providerSessionId>/.system_generated/logs`.
     const appDataDir = dirname(dirname(dirname(dirname(logs))))
-    const logsState = await inspectDirectoryPath(logs, appDataDir, signal)
+    const accountRoot = dirname(appDataDir)
+    const logsState = await inspectDirectoryPath(logs, accountRoot, signal)
     if (logsState === 'unreadable') {
       return true
     }

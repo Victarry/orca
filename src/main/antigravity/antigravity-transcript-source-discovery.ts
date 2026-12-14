@@ -17,7 +17,7 @@ import {
 import type { StructuredAgentSessionGoneRun } from '../native-chat/agent-session-wire/host/structured-agent-session-conversation-open'
 import { isAntigravityAgyOrcaAccountHome } from './antigravity-agy-orca-home'
 import { hasUnreadableCanonicalAntigravityTranscript } from './antigravity-canonical-transcript-guard'
-import { isConfiguredHostAntigravityRecodeManaged } from './antigravity-host-store-owner'
+import { isRecodeHarnessHome, readAntigravityStoreOwnerEnv } from './antigravity-external-store'
 import { isAntigravityHostAccountHome } from './antigravity-host-acp'
 import { getProfileUserDataPath } from '../orca-profiles/profile-storage-paths'
 import {
@@ -228,9 +228,17 @@ export async function findAntigravityTranscriptSource(
       Boolean(home && isLegacyAgentSessionAccountHome(home) && home.path.trim())
   )
   const hostHome = homes.find(isAntigravityHostAccountHome) ?? homes[0]
-  const recodeManaged = hostHome
-    ? await isConfiguredHostAntigravityRecodeManaged({ homeDir: dirname(hostHome.path.trim()) })
-    : false
+  // Derive an existing session's store authority from its own pinned account home (and explicit
+  // host override), never from mutable current default-PATH settings meant for new launches.
+  const explicitOwner = readAntigravityStoreOwnerEnv(process.env)
+  const recodeManaged =
+    explicitOwner !== null
+      ? explicitOwner === 'recode'
+      : Boolean(
+          hostHome &&
+          isAntigravityHostAccountHome(hostHome) &&
+          (await isRecodeHarnessHome(dirname(hostHome.path.trim())))
+        )
   const addCanonicals = (target: string[]) => {
     for (const home of homes) {
       const trimmed = home.path.trim()

@@ -14,6 +14,7 @@ import {
   type AntigravityStoreOwner
 } from './antigravity-external-store'
 import {
+  expandLeadingTilde,
   findExecutableInSearchPath,
   parseTerminalCommandLine
 } from './antigravity-terminal-command-parse'
@@ -80,19 +81,36 @@ export async function resolveAntigravityCommandExecutable(
   if (parsed.unparsed || !parsed.program) {
     return undefined
   }
-  if (pathApi.isAbsolute(parsed.program)) {
-    return parsed.program
+  const effectiveHome = parsed.homeOverride
+    ? expandLeadingTilde(parsed.homeOverride, options?.homeDir, platform)
+    : options?.homeDir
+  if (effectiveHome === null) {
+    return undefined
+  }
+  const expandedProgram = expandLeadingTilde(parsed.program, effectiveHome, platform)
+  if (expandedProgram === null) {
+    return undefined
+  }
+  if (pathApi.isAbsolute(expandedProgram)) {
+    return expandedProgram
   }
   const effectiveSearchPath = parsed.pathOverride ?? options?.searchPath
   const fallbackBinDir =
-    parsed.pathOverride === undefined && options?.homeDir
-      ? pathApi.join(options.homeDir, '.local', 'bin')
+    parsed.pathOverride === undefined && effectiveHome
+      ? pathApi.join(effectiveHome, '.local', 'bin')
       : undefined
   if (
     parsed.pathOverride !== undefined ||
-    (RECODE_BASENAME_RE.test(pathApi.basename(parsed.program)) && parsed.args[0] === 'agy')
+    (RECODE_BASENAME_RE.test(pathApi.basename(expandedProgram)) && parsed.args[0] === 'agy')
   ) {
-    return findExecutableInSearchPath(parsed.program, effectiveSearchPath, fallbackBinDir, platform)
+    const lookup = await findExecutableInSearchPath(
+      expandedProgram,
+      effectiveSearchPath,
+      fallbackBinDir,
+      platform,
+      { homeDir: effectiveHome, strictEmptySegment: parsed.pathOverride !== undefined }
+    )
+    return lookup.kind === 'found' ? lookup.path : undefined
   }
   return undefined
 }
@@ -114,7 +132,8 @@ export async function isRecodeAntigravityCommandLaunch(input: {
   }
   const platform = input.platform ?? process.platform
   const pathApi = platform === 'win32' ? win32 : posix
-  let homeDir = antigravityUserHome(input.env)
+  const baseHomeDir = antigravityUserHome(input.env)
+  let homeDir = baseHomeDir
   let searchPath = readPathEnv(input.env, platform)
   let executablePath = input.executablePath
 
@@ -126,33 +145,50 @@ export async function isRecodeAntigravityCommandLaunch(input: {
       executablePath = trimmed
     } else {
       const parsed = parseTerminalCommandLine(trimmed, platform)
+      const isRecodeHome = async () =>
+        (await isRecodeHarnessHome(homeDir, process.env, platform)) ||
+        (homeDir !== baseHomeDir && (await isRecodeHarnessHome(baseHomeDir, process.env, platform)))
       if (parsed.homeOverride) {
-        homeDir = parsed.homeOverride
+        const expandedHome = expandLeadingTilde(parsed.homeOverride, baseHomeDir, platform)
+        if (expandedHome === null || !pathApi.isAbsolute(expandedHome)) {
+          return isRecodeHome()
+        }
+        homeDir = expandedHome
       }
       if (parsed.unparsed || !parsed.program) {
-        return isRecodeHarnessHome(homeDir, process.env, platform)
+        return isRecodeHome()
       }
-      if (pathApi.isAbsolute(parsed.program)) {
-        executablePath = parsed.program
+      const expandedProgram = expandLeadingTilde(parsed.program, homeDir, platform)
+      if (expandedProgram === null) {
+        return isRecodeHome()
+      }
+      if (pathApi.isAbsolute(expandedProgram)) {
+        executablePath = expandedProgram
       } else {
         if (parsed.pathOverride !== undefined) {
           searchPath = parsed.pathOverride
         }
         const fallbackBinDir =
           parsed.pathOverride === undefined ? pathApi.join(homeDir, '.local', 'bin') : undefined
-        const resolved = await findExecutableInSearchPath(
-          parsed.program,
+        const lookup = await findExecutableInSearchPath(
+          expandedProgram,
           searchPath,
           fallbackBinDir,
-          platform
+          platform,
+          { homeDir, strictEmptySegment: parsed.pathOverride !== undefined }
         )
-        if (!resolved && parsed.pathOverride !== undefined) {
-          // Explicit PATH override failed to resolve the binary; fail closed on Recode hosts.
-          return isRecodeHarnessHome(homeDir, process.env, platform)
+        if (
+          lookup.kind === 'ambiguous' ||
+          (lookup.kind === 'not-found' && parsed.pathOverride !== undefined)
+        ) {
+          return isRecodeHome()
         }
-        executablePath = resolved
+        executablePath = lookup.kind === 'found' ? lookup.path : undefined
       }
     }
+  }
+  if (homeDir !== baseHomeDir && (await isRecodeHarnessHome(baseHomeDir, process.env, platform))) {
+    return true
   }
   return isRecodeAntigravityHost({ executablePath, homeDir, searchPath, platform })
 }

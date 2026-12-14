@@ -178,39 +178,68 @@ export function parseTerminalCommandLine(
     return { args: [], unparsed: true }
   }
   const base = pathApi.basename(program)
+  const isTildeHomeProgram = platform !== 'win32' && program.startsWith('~/')
   if (
     SHELL_INTERPRETER_RE.test(base) ||
     SHELL_META_RE.test(program) ||
-    (pathCleared && pathOverride === undefined && !pathApi.isAbsolute(program)) ||
-    (!pathApi.isAbsolute(program) && (program.includes('/') || program.includes('\\')))
+    (pathCleared &&
+      pathOverride === undefined &&
+      !pathApi.isAbsolute(program) &&
+      !isTildeHomeProgram) ||
+    (!pathApi.isAbsolute(program) &&
+      !isTildeHomeProgram &&
+      (program.includes('/') || program.includes('\\')))
   ) {
     return { program, args, pathOverride, homeOverride, unparsed: true }
   }
   return { program, args, pathOverride, homeOverride, unparsed }
 }
 
+/** Expands leading `~` / `~/` using `homeDir`; returns `null` when a tilde prefix cannot be resolved statically. */
+export function expandLeadingTilde(
+  value: string,
+  homeDir: string | undefined,
+  platform: NodeJS.Platform
+): string | null {
+  if (platform === 'win32' || !value.startsWith('~')) {
+    return value
+  }
+  if (!homeDir || !posix.isAbsolute(homeDir)) {
+    return null
+  }
+  if (value === '~') {
+    return homeDir
+  }
+  if (value.startsWith('~/')) {
+    return posix.join(homeDir, value.slice(2))
+  }
+  return null
+}
+
+export type SearchPathLookupResult =
+  | { kind: 'found'; path: string }
+  | { kind: 'ambiguous' }
+  | { kind: 'not-found' }
+
 export async function findExecutableInSearchPath(
   program: string,
   searchPath: string | undefined,
   extraDir: string | undefined,
-  platform: NodeJS.Platform
-): Promise<string | undefined> {
+  platform: NodeJS.Platform,
+  options?: { homeDir?: string; strictEmptySegment?: boolean }
+): Promise<SearchPathLookupResult> {
   const pathApi = platform === 'win32' ? win32 : posix
   const delimiter = platform === 'win32' ? ';' : ':'
-  const dirs = [
-    ...new Set([
-      ...(searchPath ?? '')
-        .split(delimiter)
-        .map((entry) => entry.trim().replace(/^"(.*)"$/, '$1'))
-        .filter(Boolean),
-      ...(extraDir ? [extraDir] : [])
-    ])
-  ]
   const names =
     platform === 'win32' && !/\.[A-Za-z0-9]+$/.test(program)
       ? [`${program}.exe`, `${program}.cmd`, `${program}.bat`, program]
       : [program]
-  for (const dir of dirs) {
+  const seen = new Set<string>()
+  const probeDir = async (dir: string): Promise<string | undefined> => {
+    if (seen.has(dir)) {
+      return undefined
+    }
+    seen.add(dir)
     for (const name of names) {
       const candidate = pathApi.join(dir, name)
       const info = await stat(candidate).catch(() => null)
@@ -218,6 +247,32 @@ export async function findExecutableInSearchPath(
         return candidate
       }
     }
+    return undefined
   }
-  return undefined
+
+  const rawEntries = searchPath === undefined ? [] : searchPath.split(delimiter)
+  for (const raw of rawEntries) {
+    const cleaned = raw.trim().replace(/^"(.*)"$/, '$1')
+    if (!cleaned) {
+      if (options?.strictEmptySegment && platform !== 'win32') {
+        return { kind: 'ambiguous' }
+      }
+      continue
+    }
+    const expanded = expandLeadingTilde(cleaned, options?.homeDir, platform)
+    if (expanded === null || !pathApi.isAbsolute(expanded)) {
+      return { kind: 'ambiguous' }
+    }
+    const found = await probeDir(expanded)
+    if (found) {
+      return { kind: 'found', path: found }
+    }
+  }
+  if (extraDir) {
+    const found = await probeDir(extraDir)
+    if (found) {
+      return { kind: 'found', path: found }
+    }
+  }
+  return { kind: 'not-found' }
 }

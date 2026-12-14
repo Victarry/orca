@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path'
 import { agentSessionAccountHome } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import { applyStructuredChatWorkspaceTrust } from '../../../agent-launch/trust/agent-workspace-trust-spawn'
 import { ACP_LAUNCH_SPECS } from '../../../acp/launch/acp-launch-registry'
@@ -106,6 +107,22 @@ function acpMetadata(spec: AcpLaunchSpec): StructuredAgentRuntimeMetadata {
                 commandSettings,
                 dataDirectory: null
               })
+              if (spec.resolveHostSpec) {
+                const accountHome = await spec.account.resolve({
+                  launchEnv: env,
+                  stateDirectory: ''
+                })
+                const activeSpec =
+                  (await spec.resolveHostSpec({
+                    accountHome,
+                    accountSpec: spec,
+                    env,
+                    dataDirectory: '',
+                    executablePath: isAbsolute(invocation.command) ? invocation.command : null
+                  })) ?? spec
+                activeSpec.scrubEnvironment?.(env, process.env)
+                Object.assign(env, activeSpec.env)
+              }
               return { ...invocation, env }
             },
             minimumVersions,

@@ -493,7 +493,9 @@ describe.skipIf(process.platform === 'win32')('Antigravity Recode R2 review fixe
       expect(recodeTranscript.source.isFullTranscript).toBe(false)
     }
 
-    // Direction B: process PATH is minimal Dock PATH, agent PATH prefers official native agy -> ALL report Standard.
+    // Direction B: process PATH is minimal Dock PATH, agent PATH prefers official native agy ->
+    // new-launch account/Settings ownership reports Standard, while an existing Recode-harness
+    // transcript record preserves its canonical priority without flipping to stale slot full.
     vi.stubEnv('PATH', '/usr/bin:/bin:/usr/sbin:/sbin')
     activeSettings = { agentDefaultEnv: { antigravity: { PATH: host.nativeBinDir } } }
     hostLaunchEnvOverride.env = { HOME: host.homeDir, PATH: host.nativeBinDir }
@@ -502,15 +504,14 @@ describe.skipIf(process.platform === 'win32')('Antigravity Recode R2 review fixe
     const nativeBoundRuntimeArg = nativeBoundRuntime as never
     expect(await prodHostService.isManagedExternally()).toBe(false)
     expect(await resolveHostAntigravityOwnership(nativeBoundRuntimeArg)).toBe('standard')
-    const standardTranscript = await findAntigravityTranscriptSource(
+    const preservedTranscript = await findAntigravityTranscriptSource(
       record,
       convId,
       new AbortController().signal
     )
-    expect(standardTranscript.kind).toBe('found')
-    if (standardTranscript.kind === 'found') {
-      expect(standardTranscript.source.files).toEqual([slotFull])
-      expect(standardTranscript.source.isFullTranscript).toBe(true)
+    expect(preservedTranscript.kind).toBe('found')
+    if (preservedTranscript.kind === 'found') {
+      expect(preservedTranscript.source.isFullTranscript).toBe(false)
     }
     setFreshSettingsReader(null)
 

@@ -27,16 +27,13 @@ import { withTimeout } from '../../../../../shared/concurrency/promise-timeout-f
 import { antigravityUsesFileStoreAsync } from '../../../../antigravity/native-file-credentials'
 import { envSelectsAgyAdcAuth } from '../../../../antigravity/antigravity-chat-credential'
 import { AGY_HOST_SELECTION } from '../../../../antigravity/agy-account-selection'
+import { readAntigravityStoreOwnerEnv } from '../../../../antigravity/antigravity-external-store'
 import {
-  readAntigravityStoreOwnerEnv,
-  resolveAntigravityStoreOwner
-} from '../../../../antigravity/antigravity-external-store'
-import {
-  isConfiguredHostAntigravityRecodeManaged,
-  RECODE_ACCOUNT_UNVERIFIED_MESSAGE
+  RECODE_ACCOUNT_UNVERIFIED_MESSAGE,
+  resolveHostAntigravityCredentialOwnership,
+  tryGetAntigravityHostBackendHome
 } from '../../../../antigravity/antigravity-host-store-owner'
 import {
-  readPathEnv,
   RECODE_ACCOUNT_MANAGED_LABEL,
   RECODE_ACCOUNT_MANAGED_MESSAGE
 } from '../../../../antigravity/antigravity-store-resolution'
@@ -90,10 +87,11 @@ export async function resolveHostAntigravityOwnership(
   if (!resolved) {
     return 'unknown'
   }
-  return resolveAntigravityStoreOwner({
+  return resolveHostAntigravityCredentialOwnership({
+    launchEnv: resolved.env,
     executablePath: isAbsolute(resolved.command) ? resolved.command : null,
-    homeDir: resolved.homePath,
-    searchPath: readPathEnv(resolved.env)
+    backendHome: tryGetAntigravityHostBackendHome(),
+    homeDir: resolved.homePath
   })
 }
 
@@ -122,11 +120,17 @@ export async function assertHostAntigravitySelectAllowed(
   } catch {
     throw new Error(RECODE_ACCOUNT_UNVERIFIED_MESSAGE)
   }
-  if (
-    settings.agentDefaultEnv?.antigravity &&
-    (await isConfiguredHostAntigravityRecodeManaged({ settings }))
-  ) {
-    throw new Error(RECODE_ACCOUNT_MANAGED_MESSAGE)
+  if (settings.agentDefaultEnv?.antigravity) {
+    const ownership = await resolveHostAntigravityCredentialOwnership({
+      settings,
+      backendHome: tryGetAntigravityHostBackendHome()
+    })
+    if (ownership === 'recode') {
+      throw new Error(RECODE_ACCOUNT_MANAGED_MESSAGE)
+    }
+    if (ownership === 'unknown') {
+      throw new Error(RECODE_ACCOUNT_UNVERIFIED_MESSAGE)
+    }
   }
 }
 

@@ -2,6 +2,7 @@
 
 import { isAbsolute } from 'node:path'
 import type { AntigravityAccountState } from '../../shared/agent-accounts/antigravity/antigravity-account-types'
+import { getAppEnvironment } from '../../shared/app-lifecycle/app-environment'
 import { resolveTuiAgentLaunchEnv } from '../../shared/agent-launch/choices/tui-agent-launch-defaults'
 import { nativeChatShellEnvironmentPolicy } from '../../shared/native-chat/settings/native-chat-shell-environment'
 import type { GlobalSettings } from '../../shared/settings/global-settings-types'
@@ -9,11 +10,13 @@ import { overlayEnvironmentVariables } from '../../shared/shell/launch/environme
 import { resolveLoginShellEnvironment } from '../startup/shell-environment/login-shell-environment'
 import { antigravityUserHome } from './antigravity-chat-user-skills'
 import {
+  isRecodeHarnessHome,
   ORCA_ANTIGRAVITY_STORE_OWNER_ENV,
   readAntigravityStoreOwnerEnv,
-  resolveAntigravityStoreOwner,
+  resolveAntigravityStoreOwnerState,
   type AntigravityStoreOwner
 } from './antigravity-external-store'
+import { getAntigravityWindowsHome } from './native-windows-credentials'
 import {
   readPathEnv,
   RECODE_ACCOUNT_MANAGED_LABEL,
@@ -163,17 +166,33 @@ function readExplicitHomeOverride(
   return trimmed || undefined
 }
 
+/** Returns the home bound to the host native credential backend (`appEnvironment.home` / Windows home). */
+export function tryGetAntigravityHostBackendHome(
+  platform: NodeJS.Platform = process.platform
+): string | undefined {
+  if (platform === 'win32') {
+    return getAntigravityWindowsHome(process.env)
+  }
+  try {
+    return getAppEnvironment().getPath('home')
+  } catch {
+    return undefined
+  }
+}
+
 /**
- * Resolves the host Antigravity store owner using the exact same configured launch PATH/HOME
- * that chats and Settings use (never reading OWNER/RECODE_HOME from non-host env).
+ * Validates both the host native credential backend home and the configured Antigravity launch target.
+ * Never returns `standard` when the backend targets a Recode harness under a mismatched launch HOME
+ * or when `agy` cannot be resolved on a Recode harness host.
  */
-export async function resolveConfiguredHostAntigravityOwner(options?: {
+export async function resolveHostAntigravityCredentialOwnership(options?: {
   settings?: AntigravityHostLaunchSettings
   launchEnv?: Readonly<Record<string, string>>
   executablePath?: string | null
+  backendHome?: string
   homeDir?: string
   platform?: NodeJS.Platform
-}): Promise<AntigravityStoreOwner> {
+}): Promise<AntigravityStoreOwner | 'unknown'> {
   const explicit = readAntigravityStoreOwnerEnv(process.env)
   if (explicit !== null) {
     return explicit
@@ -185,25 +204,60 @@ export async function resolveConfiguredHostAntigravityOwner(options?: {
     options?.launchEnv ?? (await resolveConfiguredHostAntigravityEnv(settings, platform))
   const searchPath = readPathEnv(effectiveEnv, platform)
   const explicitAgentHome = readExplicitHomeOverride(agentOverlay, platform)
-  const homeDir = explicitAgentHome ?? options?.homeDir ?? antigravityUserHome(effectiveEnv)
+  const backendHome =
+    options?.backendHome ??
+    options?.homeDir ??
+    tryGetAntigravityHostBackendHome(platform) ??
+    antigravityUserHome(effectiveEnv)
+  const launchHome =
+    explicitAgentHome ??
+    options?.homeDir ??
+    (options?.launchEnv ? antigravityUserHome(options.launchEnv) : undefined) ??
+    backendHome
   const executablePath =
     options?.executablePath !== undefined
       ? options.executablePath && isAbsolute(options.executablePath)
         ? options.executablePath
         : null
       : undefined
-  return resolveAntigravityStoreOwner({
-    executablePath,
-    homeDir,
-    searchPath,
-    platform
-  })
+  if (
+    launchHome !== backendHome &&
+    (await isRecodeHarnessHome(backendHome, process.env, platform))
+  ) {
+    return 'recode'
+  }
+  const [backendState, launchState] = await Promise.all([
+    resolveAntigravityStoreOwnerState({
+      executablePath,
+      homeDir: backendHome,
+      searchPath,
+      platform
+    }),
+    launchHome === backendHome
+      ? Promise.resolve<AntigravityStoreOwner | 'unknown'>('standard')
+      : resolveAntigravityStoreOwnerState({
+          executablePath,
+          homeDir: launchHome,
+          searchPath,
+          platform
+        })
+  ])
+  if (backendState === 'recode' || launchState === 'recode') {
+    return 'recode'
+  }
+  return backendState === 'unknown' || launchState === 'unknown' ? 'unknown' : 'standard'
+}
+
+export async function isHostAntigravityCredentialExternallyManaged(
+  options?: Parameters<typeof resolveHostAntigravityCredentialOwnership>[0]
+): Promise<boolean> {
+  return (await resolveHostAntigravityCredentialOwnership(options)) !== 'standard'
 }
 
 export async function isConfiguredHostAntigravityRecodeManaged(
-  options?: Parameters<typeof resolveConfiguredHostAntigravityOwner>[0]
+  options?: Parameters<typeof resolveHostAntigravityCredentialOwnership>[0]
 ): Promise<boolean> {
-  return (await resolveConfiguredHostAntigravityOwner(options)) === 'recode'
+  return (await resolveHostAntigravityCredentialOwnership(options)) === 'recode'
 }
 
 /** External-mode read-only account state that never touches native credentials or writes Orca vault. */

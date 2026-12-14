@@ -24,16 +24,7 @@ const MAX_WRAPPER_SCRIPT_BYTES = 32 * 1024
 const RECODE_SYMLINK_BASENAME_RE = /^recode(?:\.exe)?$/i
 const RECODE_EXEC_AGY_RE =
   /(?:^|[\s;|&(])(?:exec\s+)?["']?(?:\$\{?recode_bin\}?|(?:[^\s"'`;|&()]*[/\\])?recode(?:\.exe)?)["']?\s+["']?agy(?:["']|\s|$)/im
-const AGY_DIR_FLAG_NAMES = new Set([
-  '--gemini-dir',
-  '--gemini_dir',
-  '-gemini-dir',
-  '-gemini_dir',
-  '--app-data-dir',
-  '--app_data_dir',
-  '-app-data-dir',
-  '-app_data_dir'
-])
+const AGY_DIR_FLAG_RE = /^--?(?:gemini[-_]dir|app[-_]data[-_]dir)(?:=|$)/
 
 export type AntigravityCanonicalPaths = {
   canonicalGeminiDir: string
@@ -84,13 +75,8 @@ export type ResolveAntigravityStoreOwnerOptions = {
 
 const DEFAULT_FS: AntigravityStoreOwnerFs = { lstat, stat, readlink, realpath, readFile }
 
-function readEnvCaseInsensitive(env: NodeJS.ProcessEnv, key: string): string | undefined {
-  if (env[key] !== undefined) {
-    return env[key]
-  }
-  const upper = key.toUpperCase()
-  return Object.entries(env).find(([name]) => name.toUpperCase() === upper)?.[1]
-}
+const readEnvCaseInsensitive = (env: NodeJS.ProcessEnv, key: string): string | undefined =>
+  env[key] ?? Object.entries(env).find(([name]) => name.toUpperCase() === key.toUpperCase())?.[1]
 
 function defaultHomeDir(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
   if (platform === 'win32') {
@@ -235,8 +221,20 @@ async function isGeminiDirInRecodeHarness(
     fsOps.realpath(geminiDir).catch(() => null),
     fsOps.realpath(harnessRoot).catch(() => null)
   ])
-  return Boolean(
-    realGemini && realHarness && isPathWithinDirectory(realGemini, realHarness, platform)
+  if (realGemini && realHarness && isPathWithinDirectory(realGemini, realHarness, platform)) {
+    return true
+  }
+  const entry = await fsOps.lstat(geminiDir).catch(() => null)
+  const rawTarget = entry?.isSymbolicLink()
+    ? await fsOps.readlink(geminiDir).catch(() => null)
+    : null
+  if (!rawTarget) {
+    return false
+  }
+  const target = pathApi.resolve(homeDir, rawTarget)
+  return (
+    isPathWithinDirectory(target, pathApi.resolve(harnessRoot), platform) ||
+    Boolean(realHarness && isPathWithinDirectory(target, realHarness, platform))
   )
 }
 
@@ -254,12 +252,11 @@ async function isRecodeAgyExecutable(
     return true
   }
   if (entry.isSymbolicLink()) {
-    const realTarget = await fsOps.realpath(executablePath).catch(() => null)
-    if (realTarget && RECODE_SYMLINK_BASENAME_RE.test(pathApi.basename(realTarget))) {
-      return true
-    }
-    const linkTarget = await fsOps.readlink(executablePath).catch(() => null)
-    if (linkTarget && RECODE_SYMLINK_BASENAME_RE.test(pathApi.basename(linkTarget))) {
+    const targets = await Promise.all([
+      fsOps.realpath(executablePath).catch(() => null),
+      fsOps.readlink(executablePath).catch(() => null)
+    ])
+    if (targets.some((t) => Boolean(t && RECODE_SYMLINK_BASENAME_RE.test(pathApi.basename(t))))) {
       return true
     }
   }
@@ -277,10 +274,10 @@ export const isRecodeHarnessHome = (
   platform: NodeJS.Platform = process.platform
 ): Promise<boolean> => isGeminiDirInRecodeHarness(homeDir, env, DEFAULT_FS, platform)
 
-/** Determines whether this host's Antigravity storage is owned by Orca (`standard`) or Recode. */
-export async function resolveAntigravityStoreOwner(
+/** Resolves owner tri-state: `unknown` when on a Recode harness but `agy` executable cannot be proven. */
+export async function resolveAntigravityStoreOwnerState(
   options: ResolveAntigravityStoreOwnerOptions = {}
-): Promise<AntigravityStoreOwner> {
+): Promise<AntigravityStoreOwner | 'unknown'> {
   const hostEnv = options.env ?? process.env
   const explicit = readAntigravityStoreOwnerEnv(hostEnv)
   if (explicit !== null) {
@@ -293,7 +290,7 @@ export async function resolveAntigravityStoreOwner(
     return 'standard'
   }
   if (options.executablePath === null) {
-    return 'standard'
+    return 'unknown'
   }
   const pathApi = platform === 'win32' ? win32 : posix
   const resolvedExecutable =
@@ -303,16 +300,20 @@ export async function resolveAntigravityStoreOwner(
           options.resolveExecutablePath ?? ((input) => defaultResolveAgyExecutable(input, fsOps))
         )({ env: hostEnv, homeDir, platform, searchPath: options.searchPath }).catch(() => null)
   if (!resolvedExecutable) {
-    return 'standard'
+    return 'unknown'
   }
   return (await isRecodeAgyExecutable(resolvedExecutable, fsOps, platform)) ? 'recode' : 'standard'
 }
 
-export async function isRecodeAntigravityHost(
+/** Determines whether this host's Antigravity storage is owned by Orca (`standard`) or Recode. */
+export const resolveAntigravityStoreOwner = async (
   options?: ResolveAntigravityStoreOwnerOptions
-): Promise<boolean> {
-  return (await resolveAntigravityStoreOwner(options)) === 'recode'
-}
+): Promise<AntigravityStoreOwner> =>
+  (await resolveAntigravityStoreOwnerState(options)) === 'recode' ? 'recode' : 'standard'
+
+export const isRecodeAntigravityHost = async (
+  options?: ResolveAntigravityStoreOwnerOptions
+): Promise<boolean> => (await resolveAntigravityStoreOwner(options)) === 'recode'
 
 /** Defensively strips `--gemini-dir` / `--app-data-dir` (and Go spelling variants) from args. */
 export function stripAntigravityDirFlags(args: readonly string[]): string[] {
@@ -323,10 +324,8 @@ export function stripAntigravityDirFlags(args: readonly string[]): string[] {
       kept.push(...args.slice(index))
       break
     }
-    const equals = token.indexOf('=')
-    const flag = equals === -1 ? token : token.slice(0, equals)
-    if (AGY_DIR_FLAG_NAMES.has(flag)) {
-      if (equals === -1 && index + 1 < args.length) {
+    if (AGY_DIR_FLAG_RE.test(token)) {
+      if (!token.includes('=') && index + 1 < args.length) {
         index += 1
       }
       continue

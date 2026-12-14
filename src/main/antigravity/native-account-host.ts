@@ -16,7 +16,8 @@ import {
   type AntigravityLaunchRestore
 } from './native-account-service'
 import { antigravitySignInHoldsNativeLogin } from './antigravity-chat-sign-in'
-import { isConfiguredHostAntigravityRecodeManaged } from './antigravity-host-store-owner'
+import { isHostAntigravityCredentialExternallyManaged } from './antigravity-host-store-owner'
+import { getAntigravityWindowsHome } from './native-windows-credentials'
 
 let service: AntigravityAccountService | null = null
 const wslServices = new Map<string, AntigravityAccountService>()
@@ -110,12 +111,14 @@ export async function getAntigravityAccountService(
     throw new Error('An Antigravity host account target cannot name a WSL distro.')
   }
   const hostHome = getAppEnvironment().getPath('home')
+  const backendHome =
+    process.platform === 'win32' ? getAntigravityWindowsHome(process.env) : hostHome
   service ??= createService(
     createAntigravityHostCredentialBackend(hostHome),
     getAntigravityAccountVaultPath(),
     {
       launchRestore: { signInHoldsLogin: antigravitySignInHoldsNativeLogin },
-      isExternallyManaged: () => isConfiguredHostAntigravityRecodeManaged({ homeDir: hostHome })
+      isExternallyManaged: () => isHostAntigravityCredentialExternallyManaged({ backendHome })
     }
   )
   return service
