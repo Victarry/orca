@@ -16,7 +16,9 @@ export function formatLarkStatus(result: LarkCliStatusResult): string {
   for (const app of result.apps) {
     const owner = app.ownerOpenId
       ? `owner=${app.ownerOpenId}${app.ownerName ? ` (${app.ownerName})` : ''}`
-      : 'owner=unpaired'
+      : app.pendingPairing
+        ? 'owner=pending-pairing'
+        : 'owner=unpaired'
     const groupMsg = app.groupMsgStatus ? ` groupMsg=${app.groupMsgStatus}` : ''
     lines.push(`- ${app.appId} [${app.region}] ws=${app.wsState} ${owner}${groupMsg}`)
   }

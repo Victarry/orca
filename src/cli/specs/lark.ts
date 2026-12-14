@@ -9,6 +9,7 @@ export const LARK_COMMAND_SPECS: CommandSpec[] = [
     summary: 'Show Feishu / Lark connection status for this bot',
     usage: 'orca lark status [--bot <name|id>] [--json]',
     allowedFlags: [...GLOBAL_FLAGS, 'bot'],
+    notes: ['Returns safe app connection status (never exposes owner pairing codes).'],
     examples: ['orca lark status', 'orca lark status --bot ops --json']
   },
   {
@@ -16,6 +17,7 @@ export const LARK_COMMAND_SPECS: CommandSpec[] = [
     summary: 'List Feishu / Lark owner target, joined chats, and known threads',
     usage: 'orca lark chats [--search <query>] [--app <appId>] [--bot <name|id>] [--json]',
     allowedFlags: [...LARK_BASE_FLAGS, 'search'],
+    notes: ['Pass --app <appId> to filter to a single Feishu / Lark Custom App.'],
     examples: ['orca lark chats', 'orca lark chats --search release --json']
   },
   {
@@ -25,6 +27,9 @@ export const LARK_COMMAND_SPECS: CommandSpec[] = [
       'orca lark read <chatId|threadId> [--limit <n>] [--app <appId>] [--bot <name|id>] [--json]',
     allowedFlags: [...LARK_BASE_FLAGS, 'target', 'limit'],
     positionalArgs: ['target'],
+    notes: [
+      'Fetches the newest messages (ByCreateTimeDesc) and displays them in chronological order.'
+    ],
     examples: ['orca lark read oc_123456 --limit 10', 'orca lark read omt_123456 --json']
   },
   {
@@ -46,6 +51,10 @@ export const LARK_COMMAND_SPECS: CommandSpec[] = [
     repeatableFlags: ['file'],
     booleanFlags: ['card', 'plain'],
     positionalArgs: ['target'],
+    notes: [
+      'Attachments are validated locally (no symlinks, non-empty, <= 20 MiB) and uploaded directly to the host.',
+      'Images <= 10 MiB send as image messages; 10–20 MiB images and other files send as file attachments.'
+    ],
     examples: [
       "orca lark send owner --text 'Deploy succeeded'",
       'orca lark send oc_123456 --text-file report.md --file chart.png',

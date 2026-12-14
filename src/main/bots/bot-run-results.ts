@@ -220,16 +220,17 @@ export async function deliverBotRunResult(
       return { ...completed, error: COPY.chatFailed }
     }
   }
-  const text = capAnswer(message, CONNECTOR_CLIENT_LIMITS.maxLastAssistantMessageBytes)
-  if ('planeIssue' in resultsTo) {
-    const posted = (await deps.postToPlane?.(resultsTo.planeIssue, text)) ?? {
+  if ('lark' in resultsTo) {
+    // Pass the full untruncated message so prepareAnswerDelivery handles 8–24 KiB cards and >24 KB reply.md.
+    const posted = (await deps.postToLark?.(bot, resultsTo.lark, message, automation.name)) ?? {
       ok: false as const,
       error: COPY.postFailed
     }
     return posted.ok ? completed : { ...completed, error: posted.error || COPY.postFailed }
   }
-  if ('lark' in resultsTo) {
-    const posted = (await deps.postToLark?.(bot, resultsTo.lark, text, automation.name)) ?? {
+  const text = capAnswer(message, CONNECTOR_CLIENT_LIMITS.maxLastAssistantMessageBytes)
+  if ('planeIssue' in resultsTo) {
+    const posted = (await deps.postToPlane?.(resultsTo.planeIssue, text)) ?? {
       ok: false as const,
       error: COPY.postFailed
     }

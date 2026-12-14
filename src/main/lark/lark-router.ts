@@ -91,6 +91,10 @@ export class LarkRouter {
     deletePrefixedKeys(this.pendingPrompts, prefix)
   }
 
+  isSenderAuthorized(app: LarkAppCredential, bot: Bot, senderOpenId: string): boolean {
+    return this.resolveSenderRole(app, bot, senderOpenId) !== null
+  }
+
   async handleMessage(event: LarkInboundMessageEvent): Promise<void> {
     const app = this.deps.getApp(event.appId)
     const bot = app ? this.deps.getBot(app.botId) : null
@@ -115,6 +119,7 @@ export class LarkRouter {
 
     if (event.chatType === 'p2p') {
       if (
+        !app.ownerOpenId &&
         !parsed.unsupportedOnly &&
         parsed.attachments.length === 0 &&
         (await this.tryManualOwnerPairing(app, event, parsed.text))

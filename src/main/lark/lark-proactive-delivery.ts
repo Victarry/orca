@@ -1,19 +1,26 @@
 // Unified proactive Feishu/Lark outbound delivery (CLI send, bot reply, and Automation results).
 import { parseLarkAutomationTarget } from '../../shared/automations/lark-results-target'
-import type { Bot } from '../../shared/bot-types'
+import { botLarkApps, type Bot } from '../../shared/bot-types'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
-import { prepareAnswerDelivery } from './lark-cards'
+import type { LarkWorkerDispatchContext } from './lark-cli-caller'
+import {
+  clearLarkPartialDeliveriesForTests,
+  deliverLarkTextPart,
+  getOrCreateLarkPartialDelivery
+} from './lark-delivery-ledger'
 import type { LarkHostService } from './lark-host-service'
 import {
   postLarkOutboundMessage,
   prepareOutboundFiles,
   toLarkLowLevelDestination,
   uploadAndPostOutboundFiles,
+  type LarkOutboundFileBytes,
   type LarkOutboundUploadedFile
 } from './lark-outbound-files'
 import {
   assertLarkSessionActionAllowed,
   resolveAndGuardLarkDestination,
+  resolveAndGuardLarkMessageDestination,
   type LarkSessionTurnReader
 } from './lark-proactive-guard'
 import {
@@ -25,7 +32,13 @@ import {
 import type { LarkRestClient } from './lark-rest-client'
 import { larkConnectorOn } from './lark-switch'
 
-export { LARK_OUTBOUND_MAX_FILE_BYTES, type LarkOutboundUploadedFile } from './lark-outbound-files'
+export { clearLarkPartialDeliveriesForTests }
+export {
+  LARK_OUTBOUND_MAX_FILE_BYTES,
+  LARK_OUTBOUND_MAX_IMAGE_BYTES,
+  type LarkOutboundFileBytes,
+  type LarkOutboundUploadedFile
+} from './lark-outbound-files'
 export { normalizeLarkEmoji, parseLarkMessageRef } from './lark-proactive-target'
 
 export type LarkProactiveSendResult = {
@@ -44,88 +57,47 @@ export async function deliverLarkPayload(input: {
   botName: string
   destination: ResolvedLarkDestination
   text?: string
+  files?: readonly LarkOutboundFileBytes[]
   filePaths?: readonly string[]
+  allowedFileRoots?: readonly string[]
   mode?: 'card' | 'plain'
   title?: string
   replyTo?: string
   replyId?: string
 }): Promise<LarkProactiveSendResult> {
   const trimmedText = input.text?.trim() ?? ''
-  const filePaths = input.filePaths ?? []
-  if (!trimmedText && filePaths.length === 0) {
+  const rawFilePaths = input.filePaths ?? []
+  const rawFiles = input.files ?? []
+  if (!trimmedText && rawFilePaths.length === 0 && rawFiles.length === 0) {
     throw new Error('Provide text or at least one --file attachment to send.')
   }
-  // Validate and read every file before posting anything so a bad path never half-sends.
-  const files = await prepareOutboundFiles(filePaths)
+  const preparedFiles = await prepareOutboundFiles(rawFilePaths, {
+    files: rawFiles,
+    allowedRoots: input.allowedFileRoots
+  })
   const dest = toLarkLowLevelDestination(input.destination, input.replyTo)
-  const messageIds: string[] = []
-  let truncatedToReplyMd = false
+  const destKey =
+    dest.kind === 'reply' ? `reply:${dest.messageId}` : `${dest.receiveIdType}:${dest.receiveId}`
+  const ledger = input.replyId
+    ? getOrCreateLarkPartialDelivery(`${input.appId}:${destKey}:${input.replyId}`)
+    : undefined
 
-  if (trimmedText) {
-    if (input.mode === 'plain') {
-      const textBody = input.title ? `${input.title}\n\n${trimmedText}` : trimmedText
-      const id = await postLarkOutboundMessage(
-        input.client,
-        dest,
-        'text',
-        { text: textBody },
-        input.replyId ? `${input.replyId}:text` : undefined
-      )
-      if (id) {
-        messageIds.push(id)
-      }
-    } else {
-      const markdown = input.title ? `**${input.title}**\n\n${trimmedText}` : trimmedText
-      const prepared = prepareAnswerDelivery({ markdown, footerText: input.botName })
-      if (prepared.mode === 'card') {
-        const id = await postLarkOutboundMessage(
-          input.client,
-          dest,
-          'interactive',
-          prepared.card,
-          input.replyId ? `${input.replyId}:card` : undefined
-        )
-        if (id) {
-          messageIds.push(id)
-        }
-      } else {
-        truncatedToReplyMd = true
-        const cardId = await postLarkOutboundMessage(
-          input.client,
-          dest,
-          'interactive',
-          prepared.summaryCard,
-          input.replyId ? `${input.replyId}:card` : undefined
-        )
-        if (cardId) {
-          messageIds.push(cardId)
-        }
-        const uploaded = await input.client.uploadFile({
-          fileName: prepared.fileName,
-          fileType: 'stream',
-          bytes: prepared.fileBytes
-        })
-        if (!uploaded.fileKey) {
-          throw new Error('Feishu / Lark file upload returned no file_key for reply.md.')
-        }
-        const fileMsgId = await postLarkOutboundMessage(
-          input.client,
-          dest,
-          'file',
-          { file_key: uploaded.fileKey },
-          input.replyId ? `${input.replyId}:reply-md` : undefined
-        )
-        if (fileMsgId) {
-          messageIds.push(fileMsgId)
-        }
-      }
-    }
-  }
+  const { messageIds, truncatedToReplyMd } = await deliverLarkTextPart({
+    client: input.client,
+    dest,
+    botName: input.botName,
+    trimmedText,
+    mode: input.mode,
+    title: input.title,
+    replyId: input.replyId,
+    ledger
+  })
 
   const uploadedFiles = await uploadAndPostOutboundFiles({
     client: input.client,
-    files,
+    files: preparedFiles,
     replyId: input.replyId,
+    alreadyDelivered: ledger?.attachments,
     post: (msgType, content, uuid) =>
       postLarkOutboundMessage(input.client, dest, msgType, content, uuid)
   })
@@ -148,16 +120,19 @@ export async function deliverLarkPayload(input: {
 
 export type LarkProactiveSendInput = {
   host: LarkAppLookupHost & Pick<LarkHostService, 'stateStore'>
-  bot: Pick<Bot, 'id' | 'name' | 'members'>
+  bot: Pick<Bot, 'id' | 'name' | 'members' | 'larkApps'>
   target: string
   appId?: string
   text?: string
+  files?: readonly LarkOutboundFileBytes[]
   filePaths?: readonly string[]
+  allowedFileRoots?: readonly string[]
   mode?: 'card' | 'plain'
   replyTo?: string
   title?: string
   replyId?: string
   callerSessionId?: string
+  workerDispatch?: LarkWorkerDispatchContext
   enforceWhitelist?: boolean
 } & (
   | { runtime?: OrcaRuntimeService; readTurn?: undefined }
@@ -175,33 +150,51 @@ export async function deliverLarkProactive(
                 runtime: input.runtime,
                 callerSessionId: input.callerSessionId,
                 verb: 'write',
+                workerDispatch: input.workerDispatch,
+                stateStore: input.host.stateStore,
                 readTurn: input.readTurn
               }
             : {
                 runtime: input.runtime,
                 callerSessionId: input.callerSessionId,
-                verb: 'write'
+                verb: 'write',
+                workerDispatch: input.workerDispatch,
+                stateStore: input.host.stateStore
               }
         )
       : undefined
   const parsedTarget = parseLarkTargetInput(input.target, input.appId)
   const { app, client } = await resolveLarkAppAndClient(input.host, input.bot, parsedTarget.appId)
-  const destination = await resolveAndGuardLarkDestination({
-    bot: input.bot,
-    app,
-    client,
-    stateStore: input.host.stateStore,
-    target: parsedTarget,
-    enforceWhitelist: input.enforceWhitelist ?? Boolean(input.callerSessionId),
-    sessionContext
-  })
+  const enforceWhitelist = input.enforceWhitelist ?? Boolean(input.callerSessionId)
+  const destination = input.replyTo
+    ? await resolveAndGuardLarkMessageDestination({
+        bot: input.bot,
+        app,
+        client,
+        stateStore: input.host.stateStore,
+        messageId: input.replyTo,
+        nominalTarget: parsedTarget,
+        enforceWhitelist,
+        sessionContext
+      })
+    : await resolveAndGuardLarkDestination({
+        bot: input.bot,
+        app,
+        client,
+        stateStore: input.host.stateStore,
+        target: parsedTarget,
+        enforceWhitelist,
+        sessionContext
+      })
   return deliverLarkPayload({
     client,
     appId: app.appId,
     botName: input.bot.name,
     destination,
     text: input.text,
+    files: input.files,
     filePaths: input.filePaths,
+    allowedFileRoots: input.allowedFileRoots,
     mode: input.mode ?? 'card',
     title: input.title,
     replyTo: input.replyTo,
@@ -211,7 +204,7 @@ export async function deliverLarkProactive(
 
 export async function deliverAutomationToLark(
   runtime: Pick<OrcaRuntimeService, 'larkHost' | 'ensureLarkHost'>,
-  bot: Pick<Bot, 'id' | 'name' | 'members'>,
+  bot: Pick<Bot, 'id' | 'name' | 'members' | 'larkApps'>,
   targetRaw: string,
   text: string,
   automationName?: string
@@ -219,8 +212,7 @@ export async function deliverAutomationToLark(
   if (!larkConnectorOn()) {
     return { ok: false, error: 'Feishu / Lark connector is disabled on this host.' }
   }
-  const ensured = await runtime.ensureLarkHost?.().catch(() => null)
-  const host = ensured ?? runtime.larkHost
+  const host = (await runtime.ensureLarkHost?.().catch(() => null)) ?? runtime.larkHost
   if (!host) {
     return { ok: false, error: 'Feishu / Lark connector host is not ready.' }
   }
@@ -229,6 +221,18 @@ export async function deliverAutomationToLark(
     return {
       ok: false,
       error: `Invalid Feishu / Lark automation target "${targetRaw}". Use lark:owner, lark:<chatId>, lark:<appId>:owner, or lark:<appId>:<chatId>.`
+    }
+  }
+  const configuredApps = bot.larkApps !== undefined ? botLarkApps(bot) : null
+  if (
+    configuredApps &&
+    configuredApps.length > 0 &&
+    parsed.appId &&
+    !configuredApps.some((entry) => entry.appId === parsed.appId)
+  ) {
+    return {
+      ok: false,
+      error: `Feishu / Lark app "${parsed.appId}" is no longer bound to bot "${bot.name}".`
     }
   }
   try {
@@ -240,7 +244,7 @@ export async function deliverAutomationToLark(
       text,
       mode: 'card',
       title: automationName,
-      enforceWhitelist: false
+      enforceWhitelist: true
     })
     return { ok: true }
   } catch (error) {

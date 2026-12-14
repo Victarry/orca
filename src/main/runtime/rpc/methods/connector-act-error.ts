@@ -8,7 +8,8 @@ import {
 export class ConnectorActError extends Error {
   constructor(
     readonly code: ConnectorActErrorCode,
-    message: string
+    message: string,
+    readonly data?: unknown
   ) {
     super(message)
   }

@@ -69,6 +69,17 @@ export class LarkHostService {
         return this.deps.getBots().find((b) => b.id === app?.botId)?.name ?? app?.botName ?? 'Orca'
       },
       getRouter: () => this.router,
+      isAuthorizedStillValid: (routed) => {
+        const app = this.appsCache.get(routed.app.appId)
+        const bot = app ? this.deps.getBots().find((b) => b.id === app.botId) : null
+        return Boolean(
+          app &&
+          bot &&
+          !bot.paused &&
+          app.botId === routed.bot.id &&
+          this.router.isSenderAuthorized(app, bot, routed.event.senderOpenId)
+        )
+      },
       replyJournal:
         deps.replyJournal ??
         (() => getStructuredAgentSessionHost()?.deps.store.connectorReplies() ?? null),

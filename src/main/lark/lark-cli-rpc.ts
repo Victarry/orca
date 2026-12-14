@@ -1,7 +1,4 @@
 // Local zero-cloud host RPC handlers for `orca lark` CLI and `orca bot reply --file`.
-import { chatPaneKey } from '../../shared/agent-session/view/structured-agent-session-projection'
-import { botOfAddress } from '../../shared/bot-roster'
-import { botLarkApps, type Bot } from '../../shared/bot-types'
 import { BOT_LARK_OFF, type ConnectorLarkResult } from '../../shared/connector-bot-lark-contract'
 import {
   BotLarkCliChats,
@@ -10,23 +7,41 @@ import {
   BotLarkCliReply,
   BotLarkCliSend,
   BotLarkCliStatus,
+  BotLarkCliUploadChunk,
   type LarkCliChatsResult,
   type LarkCliReactResult,
   type LarkCliReadResult,
   type LarkCliReplyResult,
   type LarkCliSendResult,
-  type LarkCliStatusResult
+  type LarkCliStatusResult,
+  type LarkCliUploadChunkResult
 } from '../../shared/rpc-contract/bots-lark-cli-params'
-import { botOfSession } from '../bots/bot-session-tabs'
+import { LOOK_AROUND_REFUSAL, REPLY_ONLY_REFUSAL } from '../bots/bot-look-around-policy'
 import { defineMethod, type RpcContext } from '../runtime/rpc/core'
-import { replyToLarkTurn, resolveActiveLarkReplyContext } from './lark-bot-reply'
+import { replyToLarkTurn, resolveFrozenLarkReplyContext } from './lark-bot-reply'
+import {
+  callerUploadOwnerKey,
+  resolveBotAllowedFileRoots,
+  resolveLarkCliCaller,
+  verifyMatchedSessionCaller
+} from './lark-cli-caller'
 import { listLarkCliChats, readLarkCliMessages } from './lark-cli-queries'
+import { resolveTransferredFiles, toLarkCliAppStatus } from './lark-cli-rpc-payload'
 import type { LarkHostService } from './lark-host-service'
+import {
+  releaseStagedLarkOutboundUploads,
+  stageLarkOutboundUploadChunk
+} from './lark-outbound-upload-store'
 import { deliverLarkProactive } from './lark-proactive-delivery'
-import { assertLarkSessionActionAllowed } from './lark-proactive-guard'
+import {
+  assertLarkSessionActionAllowed,
+  larkReadScopeOfGuard,
+  resolveAndGuardLarkMessageDestination
+} from './lark-proactive-guard'
 import { normalizeLarkEmoji, resolveLarkAppAndClient } from './lark-proactive-target'
-import { toLarkAppStatus } from './lark-setup-service'
 import { larkConnectorOn } from './lark-switch'
+
+export { toLarkCliAppStatus } from './lark-cli-rpc-payload'
 
 const ok = <T>(value: T): ConnectorLarkResult<T> => ({ ok: true, value })
 const fail = <T>(error: string): ConnectorLarkResult<T> => ({ ok: false, error })
@@ -50,49 +65,6 @@ async function withCliHost<T>(
   }
 }
 
-async function resolveCliBot(
-  context: RpcContext,
-  host: LarkHostService,
-  input: { callerSessionId?: string; bot?: string }
-): Promise<{ bot: Bot; botSessionId?: string }> {
-  context.runtime.bots.assertEnabled()
-  const bots = context.runtime.bots.list()
-  const sessionBot =
-    input.callerSessionId && context.pairedDeviceId === undefined
-      ? botOfSession(context.runtime.bots, input.callerSessionId)
-      : null
-  if (sessionBot) {
-    if (input.bot) {
-      const requested = botOfAddress(bots, input.bot)
-      if (!requested || requested.id !== sessionBot.id) {
-        throw new Error(
-          `Cannot target another bot ("${input.bot}") from bot "${sessionBot.name}"'s session.`
-        )
-      }
-    }
-    return { bot: sessionBot, botSessionId: input.callerSessionId }
-  }
-  if (input.bot) {
-    const found = botOfAddress(bots, input.bot)
-    if (!found) {
-      throw new Error(`Bot not found: "${input.bot}".`)
-    }
-    return { bot: found }
-  }
-  const linkedBotIds = new Set((await host.listAppStates()).map((app) => app.botId))
-  const candidates = bots.filter(
-    (entry) => botLarkApps(entry).length > 0 || linkedBotIds.has(entry.id)
-  )
-  if (candidates.length === 1) {
-    return { bot: candidates[0]! }
-  }
-  if (candidates.length === 0) {
-    throw new Error('No bot on this host has a connected Feishu / Lark app.')
-  }
-  const names = candidates.map((entry) => entry.name).join(', ')
-  throw new Error(`Multiple bots have Feishu / Lark apps (${names}). Pass --bot <name|id>.`)
-}
-
 export const LARK_CLI_RPC_METHODS = [
   defineMethod({
     name: 'bots.lark.cliStatus',
@@ -101,9 +73,9 @@ export const LARK_CLI_RPC_METHODS = [
     params: BotLarkCliStatus,
     handler: (params, ctx): Promise<ConnectorLarkResult<LarkCliStatusResult>> =>
       withCliHost(ctx, async (host) => {
-        const { bot } = await resolveCliBot(ctx, host, params)
-        const apps = (await host.listAppStates(bot.id)).map(toLarkAppStatus)
-        return ok({ bot: { id: bot.id, name: bot.name }, apps })
+        const caller = await resolveLarkCliCaller(ctx, host, params)
+        const apps = (await host.listAppStates(caller.bot.id)).map(toLarkCliAppStatus)
+        return ok({ bot: { id: caller.bot.id, name: caller.bot.name }, apps })
       })
   }),
   defineMethod({
@@ -113,15 +85,28 @@ export const LARK_CLI_RPC_METHODS = [
     params: BotLarkCliChats,
     handler: (params, ctx): Promise<ConnectorLarkResult<LarkCliChatsResult>> =>
       withCliHost(ctx, async (host) => {
-        const { bot, botSessionId } = await resolveCliBot(ctx, host, params)
-        if (botSessionId) {
-          await assertLarkSessionActionAllowed({
-            runtime: ctx.runtime,
-            callerSessionId: botSessionId,
-            verb: 'read'
+        const caller = await resolveLarkCliCaller(ctx, host, params)
+        const readScope =
+          caller.kind === 'bot-session'
+            ? larkReadScopeOfGuard(
+                await assertLarkSessionActionAllowed({
+                  runtime: ctx.runtime,
+                  callerSessionId: caller.botSessionId,
+                  verb: 'read',
+                  workerDispatch: caller.workerDispatch,
+                  stateStore: host.stateStore
+                })
+              )
+            : undefined
+        return ok(
+          await listLarkCliChats({
+            host,
+            bot: caller.bot,
+            appId: params.appId,
+            search: params.search,
+            readScope
           })
-        }
-        return ok(await listLarkCliChats({ host, bot, appId: params.appId, search: params.search }))
+        )
       })
   }),
   defineMethod({
@@ -131,21 +116,27 @@ export const LARK_CLI_RPC_METHODS = [
     params: BotLarkCliRead,
     handler: (params, ctx): Promise<ConnectorLarkResult<LarkCliReadResult>> =>
       withCliHost(ctx, async (host) => {
-        const { bot, botSessionId } = await resolveCliBot(ctx, host, params)
-        if (botSessionId) {
-          await assertLarkSessionActionAllowed({
-            runtime: ctx.runtime,
-            callerSessionId: botSessionId,
-            verb: 'read'
-          })
-        }
+        const caller = await resolveLarkCliCaller(ctx, host, params)
+        const readScope =
+          caller.kind === 'bot-session'
+            ? larkReadScopeOfGuard(
+                await assertLarkSessionActionAllowed({
+                  runtime: ctx.runtime,
+                  callerSessionId: caller.botSessionId,
+                  verb: 'read',
+                  workerDispatch: caller.workerDispatch,
+                  stateStore: host.stateStore
+                })
+              )
+            : undefined
         return ok(
           await readLarkCliMessages({
             host,
-            bot,
+            bot: caller.bot,
             target: params.target,
             appId: params.appId,
-            limit: params.limit
+            limit: params.limit,
+            readScope
           })
         )
       })
@@ -157,23 +148,38 @@ export const LARK_CLI_RPC_METHODS = [
     params: BotLarkCliSend,
     handler: (params, ctx): Promise<ConnectorLarkResult<LarkCliSendResult>> =>
       withCliHost(ctx, async (host) => {
-        const { bot, botSessionId } = await resolveCliBot(ctx, host, params)
-        return ok(
-          await deliverLarkProactive({
-            runtime: ctx.runtime,
-            host,
-            bot,
-            target: params.target,
-            appId: params.appId,
-            text: params.text,
-            filePaths: params.filePaths,
-            mode: params.mode,
-            replyTo: params.replyTo,
-            title: params.title,
-            replyId: params.replyId,
-            callerSessionId: botSessionId
-          })
-        )
+        const caller = await resolveLarkCliCaller(ctx, host, params)
+        const ownerKey = callerUploadOwnerKey(ctx, caller)
+        const { files, uploadIds } = resolveTransferredFiles(params.files, ownerKey)
+        const allowedFileRoots =
+          caller.kind === 'bot-session' && params.filePaths?.length
+            ? resolveBotAllowedFileRoots(
+                ctx.runtime,
+                caller.bot,
+                caller.callerSessionId,
+                caller.botSessionId
+              )
+            : undefined
+        const sent = await deliverLarkProactive({
+          runtime: ctx.runtime,
+          host,
+          bot: caller.bot,
+          target: params.target,
+          appId: params.appId,
+          text: params.text,
+          files,
+          filePaths: params.filePaths,
+          allowedFileRoots,
+          mode: params.mode,
+          replyTo: params.replyTo,
+          title: params.title,
+          replyId: params.replyId,
+          callerSessionId: caller.kind === 'bot-session' ? caller.botSessionId : undefined,
+          workerDispatch: caller.kind === 'bot-session' ? caller.workerDispatch : undefined,
+          enforceWhitelist: caller.kind === 'bot-session'
+        })
+        releaseStagedLarkOutboundUploads(ownerKey, uploadIds)
+        return ok(sent)
       })
   }),
   defineMethod({
@@ -183,19 +189,32 @@ export const LARK_CLI_RPC_METHODS = [
     params: BotLarkCliReact,
     handler: (params, ctx): Promise<ConnectorLarkResult<LarkCliReactResult>> =>
       withCliHost(ctx, async (host) => {
-        const { bot, botSessionId } = await resolveCliBot(ctx, host, params)
-        if (botSessionId) {
-          await assertLarkSessionActionAllowed({
-            runtime: ctx.runtime,
-            callerSessionId: botSessionId,
-            verb: 'write'
-          })
-        }
-        const { app, client } = await resolveLarkAppAndClient(host, bot, params.appId)
+        const caller = await resolveLarkCliCaller(ctx, host, params)
+        const sessionContext =
+          caller.kind === 'bot-session'
+            ? await assertLarkSessionActionAllowed({
+                runtime: ctx.runtime,
+                callerSessionId: caller.botSessionId,
+                verb: 'write',
+                workerDispatch: caller.workerDispatch,
+                stateStore: host.stateStore
+              })
+            : undefined
+        const { app, client } = await resolveLarkAppAndClient(host, caller.bot, params.appId)
+        const destination = await resolveAndGuardLarkMessageDestination({
+          bot: caller.bot,
+          app,
+          client,
+          stateStore: host.stateStore,
+          messageId: params.messageId,
+          enforceWhitelist: caller.kind === 'bot-session',
+          sessionContext
+        })
         const emojiType = normalizeLarkEmoji(params.emoji)
         const reacted = await client.addReaction(params.messageId, emojiType)
         return ok({
           appId: app.appId,
+          ...('chatId' in destination ? { chatId: destination.chatId } : {}),
           messageId: params.messageId,
           emojiType,
           reactionId: reacted.reactionId
@@ -209,24 +228,62 @@ export const LARK_CLI_RPC_METHODS = [
     params: BotLarkCliReply,
     handler: (params, ctx): Promise<ConnectorLarkResult<LarkCliReplyResult>> =>
       withCliHost(ctx, async () => {
-        const target =
-          ctx.runtime
-            .getExternalConversationSeam()
-            ?.replyTarget(chatPaneKey(params.callerSessionId)) ?? null
-        const larkContext = await resolveActiveLarkReplyContext(
-          ctx.runtime,
-          params.callerSessionId,
-          target
-        )
-        if (!larkContext) {
-          return fail('not_a_lark_turn')
+        const verifiedSessionId = verifyMatchedSessionCaller(ctx, params.callerSessionId)
+        if (!verifiedSessionId) {
+          return fail(
+            'Cannot send Feishu / Lark turn reply: caller session evidence is missing or does not match.'
+          )
         }
+        const larkContext = resolveFrozenLarkReplyContext(ctx.runtime, {
+          ticketId: params.replyTicket,
+          verifiedSessionId,
+          replyId: params.replyId
+        })
+        const ownerKey = `session:${verifiedSessionId}`
+        const { files, uploadIds } = resolveTransferredFiles(params.files, ownerKey)
+        const bot = ctx.runtime.bots.list().find((entry) => entry.id === larkContext.botId)
+        const allowedFileRoots =
+          bot && params.filePaths?.length
+            ? resolveBotAllowedFileRoots(ctx.runtime, bot, verifiedSessionId, verifiedSessionId)
+            : undefined
+        const replied = await replyToLarkTurn(ctx.runtime, larkContext, {
+          replyId: params.replyId,
+          text: params.text,
+          files,
+          filePaths: params.filePaths,
+          allowedFileRoots,
+          sessionId: verifiedSessionId,
+          ticketId: params.replyTicket
+        })
+        releaseStagedLarkOutboundUploads(ownerKey, uploadIds)
+        return ok(replied)
+      })
+  }),
+  defineMethod({
+    name: 'bots.lark.cliUploadChunk',
+    permission: 'workspace',
+    share: 'not-shared',
+    params: BotLarkCliUploadChunk,
+    handler: (params, ctx): Promise<ConnectorLarkResult<LarkCliUploadChunkResult>> =>
+      withCliHost(ctx, async (host) => {
+        const caller = await resolveLarkCliCaller(ctx, host, params)
+        if (caller.kind === 'bot-session') {
+          if (ctx.runtime.lookAround?.botOfTidyUp(caller.botSessionId)) {
+            return fail(REPLY_ONLY_REFUSAL)
+          }
+          if (ctx.runtime.lookAround?.botOfLook(caller.botSessionId)) {
+            return fail(LOOK_AROUND_REFUSAL)
+          }
+        }
+        const ownerKey = callerUploadOwnerKey(ctx, caller)
         return ok(
-          await replyToLarkTurn(ctx.runtime, larkContext, {
-            replyId: params.replyId,
-            text: params.text,
-            filePaths: params.filePaths,
-            sessionId: params.callerSessionId
+          stageLarkOutboundUploadChunk({
+            ownerKey,
+            uploadId: params.uploadId,
+            fileName: params.fileName,
+            totalBytes: params.totalBytes,
+            offset: params.offset,
+            contentBase64: params.contentBase64
           })
         )
       })

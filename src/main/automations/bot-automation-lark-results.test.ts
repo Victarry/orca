@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getBotTargetEditFlags } from '../../cli/automations/automation-bot-create'
 import { formatAutomationResultsTo } from '../../cli/automations/automation-results-to'
 import { botResultsPlace } from '../../shared/automation-bot-target'
@@ -16,6 +16,12 @@ import { botPackageResults } from '../../shared/bots/bot-package-constants'
 import { AutomationBotTarget } from '../../shared/rpc-contract/automation-bot-params'
 import { deliverBotRunResult, type BotRunDeliveryDependencies } from '../bots/bot-run-results'
 import type { ConnectorRefResolver } from '../connector-cloud/connector-ref-resolution'
+import { assertAutomationLarkTargetAllowed } from '../lark/lark-automation-guard'
+import { deliverAutomationToLark } from '../lark/lark-proactive-delivery'
+import type { LarkAppRuntimeState, LarkHostService } from '../lark/lark-host-service'
+import type { LarkRestClient } from '../lark/lark-rest-client'
+import { LarkStateStore } from '../lark/lark-state-store'
+import type { RpcContext } from '../runtime/rpc/core'
 import { withPlaceRefs } from './bot-automation-place-refs'
 import { migrateBotAutomationPlaces } from './bot-automation-ref-migration'
 
@@ -206,4 +212,194 @@ describe('automations --results-to lark:<target>', () => {
     })
     expect(failed.error).toBe('Owner not paired')
   })
+
+  it('passes full untruncated 12 KiB and 32 KiB run results to postToLark instead of 8 KiB cloud cap (P1 #7)', async () => {
+    process.env.ORCA_TEST_LARK_CONNECTOR = '1'
+    const APP_ID = 'cli_aabbccddeeff0011'
+    const sendMessage = vi.fn(async (_input: Record<string, unknown>) => ({
+      messageId: 'om_auto_1'
+    }))
+    const uploadFile = vi.fn(
+      async (_input: { fileName: string; fileType: string; bytes: Buffer }) => ({
+        fileKey: 'file_reply_md'
+      })
+    )
+    const listChats = vi.fn(async () => ({ items: [], hasMore: false }))
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: stub REST client for delivery test.
+    const client = { sendMessage, uploadFile, listChats } as unknown as LarkRestClient
+    const appState: LarkAppRuntimeState = {
+      appId: APP_ID,
+      region: 'feishu',
+      botId: BOT.id,
+      ownerOpenId: 'ou_owner',
+      wsState: 'connected',
+      wsHistory: [],
+      apiErrors: []
+    }
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal LarkHostService stub.
+    const larkHost = {
+      stateStore: new LarkStateStore(':memory:'),
+      listAppStates: vi.fn(async () => [appState]),
+      getRestClient: vi.fn(() => client),
+      credentialStore: { getApp: vi.fn(async () => null) }
+    } as unknown as LarkHostService
+    const runtime = { larkHost, ensureLarkHost: vi.fn(async () => larkHost) }
+    const deps: BotRunDeliveryDependencies = {
+      notify: vi.fn(),
+      noteToChat: vi.fn(async () => undefined),
+      homeOf: () => 'owner',
+      sendToChat: vi.fn(async () => undefined),
+      postAsBot: vi.fn(() => null),
+      cloudSignedOut: () => true,
+      noteToRun: vi.fn(async () => undefined),
+      replyInThread: vi.fn(() => null),
+      turnForOf: vi.fn(async () => 'owner' as const),
+      postToLark: (bot, target, body, title) =>
+        deliverAutomationToLark(runtime, bot, target, body, title)
+    }
+
+    // 1. 12 KiB (> 8 KiB cloud limit, < 24 KB Lark card limit) -> single complete card, no reply.md.
+    const body12k = `${'A'.repeat(12 * 1024 - 16)}-END-12K-MARKER`
+    await deliverBotRunResult(deps, {
+      automation: {
+        id: 'auto-12k',
+        name: '12K Report',
+        dtstart: 1,
+        bot: { botId: BOT.id, runsIn: 'new', resultsTo: { lark: 'owner' } }
+      },
+      run: { id: 'run-12k', trigger: 'scheduled' },
+      bot: BOT,
+      target: { runsIn: 'new', resultsTo: { lark: 'owner' } },
+      sessionId: 'sess-12k',
+      ended: { outcome: 'success', message: body12k }
+    })
+    expect(uploadFile).not.toHaveBeenCalled()
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(sendMessage.mock.calls[0]?.[0])).toContain('-END-12K-MARKER')
+
+    // 2. 32 KiB (> 24 KB Lark card limit) -> summary card + complete 32 KiB reply.md attachment.
+    sendMessage.mockClear()
+    uploadFile.mockClear()
+    const body32k = `${'Long line of output.\n'.repeat(1_600)}-END-32K-MARKER`
+    expect(Buffer.byteLength(body32k, 'utf8')).toBeGreaterThan(32 * 1024)
+    await deliverBotRunResult(deps, {
+      automation: {
+        id: 'auto-32k',
+        name: '32K Report',
+        dtstart: 1,
+        bot: { botId: BOT.id, runsIn: 'new', resultsTo: { lark: 'owner' } }
+      },
+      run: { id: 'run-32k', trigger: 'scheduled' },
+      bot: BOT,
+      target: { runsIn: 'new', resultsTo: { lark: 'owner' } },
+      sessionId: 'sess-32k',
+      ended: { outcome: 'success', message: body32k }
+    })
+    expect(uploadFile).toHaveBeenCalledTimes(1)
+    const uploadedBytes = uploadFile.mock.calls[0]?.[0]?.bytes
+    expect(uploadedBytes?.toString('utf8')).toContain('-END-32K-MARKER')
+    expect(uploadedBytes?.byteLength).toBeGreaterThan(32 * 1024)
+    expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ msgType: 'interactive' }))
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ msgType: 'file', content: { file_key: 'file_reply_md' } })
+    )
+    delete process.env.ORCA_TEST_LARK_CONNECTOR
+  })
+
+  it('refuses non-owner, look-around, and unverified callers from configuring resultsTo.lark while allowing offline owner (P1 #6)', async () => {
+    const SESSION = '55555555-5555-4555-8555-555555555555'
+    const sessionTabs = await import('../bots/bot-session-tabs')
+    vi.spyOn(sessionTabs, 'botOfSession').mockReturnValue(BOT)
+
+    const makeCtx = (
+      opts: { verified?: string; look?: boolean; tidy?: boolean } = {}
+    ): RpcContext =>
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal RpcContext for guard test.
+      ({
+        runtime: {
+          bots: { enabled: () => true, list: () => [BOT] },
+          lookAround: {
+            botOfLook: () => (opts.look ? BOT.id : null),
+            botOfTidyUp: () => (opts.tidy ? BOT.id : null)
+          },
+          getOrchestrationDb: () => ({ getActiveDispatchForIdentity: () => undefined })
+        },
+        ...(opts.verified
+          ? {
+              orchestrationCaller: {
+                address: `orca_session_id:${opts.verified}`,
+                terminalHandle: null,
+                paneKey: null,
+                orcaSessionId: opts.verified,
+                sessionId: opts.verified,
+                workspaceId: 'folder:fw-ops'
+              }
+            }
+          : {})
+      }) as unknown as RpcContext
+
+    // Non-owner Lark waking turn -> refused.
+    await expect(
+      assertAutomationLarkTargetAllowed({
+        context: makeCtx({ verified: SESSION }),
+        callerSessionId: SESSION,
+        targetBotId: BOT.id,
+        larkTarget: 'oc_other_group',
+        readTurn: async () => ({
+          turn: {
+            rootItemId: 'r1',
+            askers: [
+              {
+                kind: 'person',
+                source: 'lark',
+                userId: 'ou_member',
+                workspaceId: 'cli_1',
+                role: 'member'
+              }
+            ],
+            askedBy: [],
+            request: null,
+            actingOnRequestId: null,
+            requestIds: [],
+            wokenAt: null
+          },
+          conversation: null
+        })
+      })
+    ).rejects.toThrow(/external or non-owner/i)
+
+    // Look-around and tidy-up runs -> refused.
+    await expect(
+      assertAutomationLarkTargetAllowed({
+        context: makeCtx({ verified: SESSION, look: true }),
+        callerSessionId: SESSION,
+        targetBotId: BOT.id,
+        larkTarget: 'owner'
+      })
+    ).rejects.toThrow(/look-around|read/i)
+
+    // Forged callerSessionId without verified orchestrationCaller -> refused.
+    await expect(
+      assertAutomationLarkTargetAllowed({
+        context: makeCtx(),
+        callerSessionId: SESSION,
+        targetBotId: BOT.id,
+        larkTarget: 'oc_other_group'
+      })
+    ).rejects.toThrow(/external, non-owner, or unverified/i)
+
+    // Offline owner desktop UI / owner CLI (no session evidence) -> allowed!
+    await expect(
+      assertAutomationLarkTargetAllowed({
+        context: makeCtx(),
+        targetBotId: BOT.id,
+        larkTarget: 'owner'
+      })
+    ).resolves.toBeUndefined()
+  })
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  delete process.env.ORCA_TEST_LARK_CONNECTOR
 })

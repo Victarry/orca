@@ -263,7 +263,8 @@ import {
   BotLarkCliRead,
   BotLarkCliReply,
   BotLarkCliSend,
-  BotLarkCliStatus
+  BotLarkCliStatus,
+  BotLarkCliUploadChunk
 } from './bots-lark-cli-params'
 import {
   BotAccessDecide,
@@ -1563,6 +1564,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'bots.lark.cliReply': BotLarkCliReply,
   'bots.lark.cliSend': BotLarkCliSend,
   'bots.lark.cliStatus': BotLarkCliStatus,
+  'bots.lark.cliUploadChunk': BotLarkCliUploadChunk,
   'bots.lark.completePairing': BotLarkAppId,
   'bots.lark.connectManual': BotLarkConnectManual,
   'bots.lark.disconnect': BotLarkDisconnect,

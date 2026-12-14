@@ -243,7 +243,7 @@ export const BOT_REPLY_HANDLERS: Record<string, CommandHandler> = {
     // With files, --text goes with them as one post (local Lark turns bypass Orca Cloud).
     const attached =
       files.length > 0 && sessionId
-        ? await replyWithFilesOrLark(client, sessionId, files, text, REPLY_TIMEOUT_MS, () =>
+        ? await replyWithFilesOrLark(client, cwd, sessionId, files, text, REPLY_TIMEOUT_MS, () =>
             replyWithFiles(client, sessionId, files, text)
           )
         : undefined

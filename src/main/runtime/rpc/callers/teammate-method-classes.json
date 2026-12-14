@@ -799,6 +799,7 @@
     "bots.lark.cliReply",
     "bots.lark.cliSend",
     "bots.lark.cliStatus",
+    "bots.lark.cliUploadChunk",
     "bots.lark.completePairing",
     "bots.lark.connectManual",
     "bots.lark.disconnect",

@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LarkApiError, LarkRestClient } from './lark-rest-client'
 
 type RouteHandler = (req: IncomingMessage, body: string, res: ServerResponse) => void
@@ -355,5 +355,174 @@ describe('LarkRestClient', () => {
     expect(calls).toContain('POST /open-apis/im/v1/images')
     expect(calls).toContain('PATCH /open-apis/im/v1/messages/om_reply_1')
     expect(calls).toContain('DELETE /open-apis/im/v1/messages/om_reply_1')
+  })
+
+  it('serializes sort_type=ByCreateTimeDesc in listMessages and fetches message/chat metadata via getMessage/getChatInfo (P1 #2, #13)', async () => {
+    const requestedUrls: string[] = []
+    const server = await startMockServer((req, _body, res) => {
+      requestedUrls.push(`${req.method} ${req.url}`)
+      if (req.url === '/open-apis/auth/v3/tenant_access_token/internal') {
+        sendJson(res, 200, { code: 0, tenant_access_token: 'tok_meta', expire: 7200 })
+        return
+      }
+      if (req.url?.startsWith('/open-apis/im/v1/messages?')) {
+        sendJson(res, 200, {
+          code: 0,
+          data: {
+            has_more: false,
+            items: [
+              {
+                message_id: 'om_newest',
+                chat_id: 'oc_1',
+                msg_type: 'text',
+                create_time: '2000',
+                body: { content: '{"text":"newer"}' }
+              },
+              {
+                message_id: 'om_older',
+                chat_id: 'oc_1',
+                msg_type: 'text',
+                create_time: '1000',
+                body: { content: '{"text":"older"}' }
+              }
+            ]
+          }
+        })
+        return
+      }
+      if (req.url === '/open-apis/im/v1/messages/om_target') {
+        sendJson(res, 200, {
+          code: 0,
+          data: {
+            items: [
+              {
+                message_id: 'om_target',
+                chat_id: 'oc_real_chat',
+                thread_id: 'omt_real',
+                msg_type: 'text'
+              }
+            ]
+          }
+        })
+        return
+      }
+      if (req.url === '/open-apis/im/v1/chats/oc_real_chat?user_id_type=open_id') {
+        sendJson(res, 200, {
+          code: 0,
+          data: { chat_id: 'oc_real_chat', chat_mode: 'group', name: 'Real Group' }
+        })
+        return
+      }
+      sendJson(res, 404, { code: 404, msg: 'not found' })
+    })
+    closers.push(server.close)
+
+    const client = new LarkRestClient({
+      appId: 'cli_testapp00000001',
+      appSecret: 'sec_test_1',
+      region: 'feishu',
+      baseUrl: server.baseUrl
+    })
+
+    const listed = await client.listMessages({
+      containerId: 'oc_1',
+      containerIdType: 'chat',
+      pageSize: 10,
+      sortType: 'ByCreateTimeDesc'
+    })
+    expect(listed.items.map((m) => m.messageId)).toEqual(['om_newest', 'om_older'])
+    expect(requestedUrls.some((url) => url.includes('sort_type=ByCreateTimeDesc'))).toBe(true)
+
+    const msg = await client.getMessage('om_target')
+    expect(msg).toMatchObject({
+      messageId: 'om_target',
+      chatId: 'oc_real_chat',
+      threadId: 'omt_real'
+    })
+    const chatInfo = await client.getChatInfo('oc_real_chat')
+    expect(chatInfo).toMatchObject({
+      chatId: 'oc_real_chat',
+      chatMode: 'group',
+      name: 'Real Group'
+    })
+  })
+
+  it('aborts 429 retry wait immediately on signal and bounds oversized non-2xx error bodies (P1 #10)', async () => {
+    let canceled = false
+    let pulls = 0
+    const hugeErrorBody = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1
+        if (pulls > 200) {
+          controller.close()
+          return
+        }
+        controller.enqueue(new Uint8Array(8 * 1024).fill(0x78))
+      },
+      cancel() {
+        canceled = true
+      }
+    })
+    let mode: 'huge-500' | '429' = 'huge-500'
+    let markSaw429!: () => void
+    const saw429 = new Promise<void>((resolve) => {
+      markSaw429 = resolve
+    })
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub implementing the fetch call signature only.
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes('/tenant_access_token/internal')) {
+        return new Response(
+          JSON.stringify({ code: 0, tenant_access_token: 'tok_1', expire: 7200 }),
+          {
+            status: 200
+          }
+        )
+      }
+      if (mode === 'huge-500') {
+        return new Response(hugeErrorBody, { status: 500 })
+      }
+      markSaw429()
+      return new Response(JSON.stringify({ code: 99991400, msg: 'rate limited' }), {
+        status: 429,
+        headers: { 'Retry-After': '30' }
+      })
+    }) as typeof fetch
+
+    const client = new LarkRestClient({
+      appId: 'cli_testapp00000001',
+      appSecret: 'sec_test_1',
+      region: 'feishu',
+      baseUrl: 'https://lark.test',
+      fetchImpl
+    })
+
+    await expect(
+      client.downloadMessageResource({ messageId: 'om_1', fileKey: 'fk_1', type: 'file' })
+    ).rejects.toBeInstanceOf(LarkApiError)
+    expect(canceled).toBe(true)
+    expect(pulls).toBeLessThan(20)
+
+    mode = '429'
+    vi.useFakeTimers()
+    try {
+      const ac = new AbortController()
+      const pending = client.downloadMessageResource({
+        messageId: 'om_2',
+        fileKey: 'fk_2',
+        type: 'file',
+        signal: ac.signal
+      })
+      const assertion = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+      await saw429
+      // Flush microtasks so executeWithAuthRetry enters the 30s 429 sleep, then abort without advancing fake timers.
+      await Promise.resolve()
+      await Promise.resolve()
+      ac.abort()
+      await assertion
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

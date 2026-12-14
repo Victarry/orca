@@ -1,4 +1,4 @@
-import { mkdtemp, rm, truncate, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -9,9 +9,12 @@ import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { LARK_CARD_MAX_BYTES } from './lark-cards'
 import { LarkApiError } from './lark-http-transport'
 import {
+  clearLarkPartialDeliveriesForTests,
   deliverAutomationToLark,
+  deliverLarkPayload,
   deliverLarkProactive,
   LARK_OUTBOUND_MAX_FILE_BYTES,
+  LARK_OUTBOUND_MAX_IMAGE_BYTES,
   normalizeLarkEmoji
 } from './lark-proactive-delivery'
 import type { LarkAppRuntimeState, LarkHostService } from './lark-host-service'
@@ -64,6 +67,17 @@ function makeFakeClient() {
   const replyMessage = vi.fn(async () => ({ messageId: 'om_reply_1' }))
   const uploadImage = vi.fn(async () => ({ imageKey: 'img_v3_001' }))
   const uploadFile = vi.fn(async () => ({ fileKey: 'file_v3_001' }))
+  const getMessage = vi.fn(async (messageId: string) => ({
+    messageId,
+    chatId: 'oc_joined_1',
+    msgType: 'text'
+  }))
+  const getChatInfo = vi.fn(async (chatId: string) => ({
+    chatId,
+    chatMode: 'group',
+    name: 'Release Room'
+  }))
+  const listChatMembers = vi.fn(async () => ({ items: [], hasMore: false }))
   const listChats = vi.fn(async () => ({
     items: [{ chatId: 'oc_joined_1', name: 'Release Room' }],
     hasMore: false
@@ -74,12 +88,18 @@ function makeFakeClient() {
     replyMessage,
     uploadImage,
     uploadFile,
+    getMessage,
+    getChatInfo,
+    listChatMembers,
     listChats
   } as unknown as LarkRestClient & {
     sendMessage: ReturnType<typeof vi.fn>
     replyMessage: ReturnType<typeof vi.fn>
     uploadImage: ReturnType<typeof vi.fn>
     uploadFile: ReturnType<typeof vi.fn>
+    getMessage: ReturnType<typeof vi.fn>
+    getChatInfo: ReturnType<typeof vi.fn>
+    listChatMembers: ReturnType<typeof vi.fn>
     listChats: ReturnType<typeof vi.fn>
   }
 }
@@ -109,6 +129,7 @@ function makeLookAroundRuntime(mode: 'normal' | 'look' | 'tidy' = 'normal') {
 }
 
 afterEach(async () => {
+  clearLarkPartialDeliveriesForTests()
   vi.restoreAllMocks()
   delete process.env.ORCA_TEST_LARK_CONNECTOR
   delete process.env.ORCA_LARK_CONNECTOR
@@ -436,5 +457,214 @@ describe('deliverLarkProactive', () => {
 
     const bad = await deliverAutomationToLark(runtime, makeBot(), 'ou_not_allowed', 'Body')
     expect(bad.ok).toBe(false)
+  })
+
+  it('rejects --reply-to when actual message destination mismatches nominal target or is unauthorized (P1 #2)', async () => {
+    const client = makeFakeClient()
+    const host = makeHost([makeAppState()], { [APP_1]: client })
+    const bot = makeBot()
+    const runtime = makeLookAroundRuntime('normal')
+    const ownerRead = vi.fn(async () => ({ turn: makeOwnerTurn(), conversation: null }))
+
+    // Message actually lives in another group oc_other_group, while nominal target claims "owner".
+    client.getMessage.mockResolvedValueOnce({
+      messageId: 'om_in_group_B',
+      chatId: 'oc_other_group',
+      msgType: 'text'
+    })
+    client.getChatInfo.mockResolvedValueOnce({
+      chatId: 'oc_other_group',
+      chatMode: 'group',
+      name: 'Secret Group B'
+    })
+
+    await expect(
+      deliverLarkProactive({
+        runtime,
+        host,
+        bot,
+        target: 'owner',
+        replyTo: 'om_in_group_B',
+        text: 'spoofed reply',
+        callerSessionId: 'sess-1',
+        readTurn: ownerRead
+      })
+    ).rejects.toThrow(/does not match reply-to/i)
+    expect(client.replyMessage).not.toHaveBeenCalled()
+    expect(client.sendMessage).not.toHaveBeenCalled()
+
+    // Message in an unjoined group is refused even when target names that group.
+    client.getMessage.mockResolvedValueOnce({
+      messageId: 'om_unjoined',
+      chatId: 'oc_unjoined',
+      msgType: 'text'
+    })
+    await expect(
+      deliverLarkProactive({
+        runtime,
+        host,
+        bot,
+        target: 'oc_unjoined',
+        replyTo: 'om_unjoined',
+        text: 'nope',
+        callerSessionId: 'sess-1',
+        readTurn: ownerRead
+      })
+    ).rejects.toThrow(/unauthorized chat/i)
+
+    // Matching joined group succeeds and receipt records actual chat destination.
+    client.getMessage.mockResolvedValueOnce({
+      messageId: 'om_joined_msg',
+      chatId: 'oc_joined_1',
+      msgType: 'text'
+    })
+    const okRes = await deliverLarkProactive({
+      runtime,
+      host,
+      bot,
+      target: 'oc_joined_1',
+      replyTo: 'om_joined_msg',
+      text: 'legit reply',
+      callerSessionId: 'sess-1',
+      readTurn: ownerRead
+    })
+    expect(okRes).toMatchObject({
+      target: 'oc_joined_1',
+      receiveIdType: 'reply',
+      receiveId: 'om_joined_msg'
+    })
+  })
+
+  it('rejects symlinks and out-of-bounds host filePaths while allowing cross-machine transferred bytes (P1 #5)', async () => {
+    const allowedDir = await makeTempDir()
+    const outsideDir = await makeTempDir()
+    const secretFile = join(outsideDir, 'apps.enc')
+    const linkInside = join(allowedDir, 'escape.txt')
+    await writeFile(secretFile, 'encrypted-secret')
+    await symlink(secretFile, linkInside)
+
+    const client = makeFakeClient()
+    const host = makeHost([makeAppState()], { [APP_1]: client })
+    const bot = makeBot()
+
+    // Symlink inside allowed dir pointing to outside secret -> rejected.
+    await expect(
+      deliverLarkProactive({
+        host,
+        bot,
+        target: 'owner',
+        text: 'should not send',
+        filePaths: [linkInside],
+        allowedFileRoots: [allowedDir]
+      })
+    ).rejects.toThrow(/symbolic link/i)
+
+    // Direct path outside allowed roots -> rejected.
+    await expect(
+      deliverLarkProactive({
+        host,
+        bot,
+        target: 'owner',
+        text: 'should not send',
+        filePaths: [secretFile],
+        allowedFileRoots: [allowedDir]
+      })
+    ).rejects.toThrow(/outside allowed/i)
+    expect(client.sendMessage).not.toHaveBeenCalled()
+
+    // Transferred raw bytes work without any host filesystem path existing.
+    const crossMachine = await deliverLarkProactive({
+      host,
+      bot,
+      target: 'owner',
+      files: [{ fileName: 'mac-only-file.png', bytes: PNG_BYTES }]
+    })
+    expect(crossMachine.uploadedFiles).toEqual([
+      { fileName: 'mac-only-file.png', kind: 'image', key: 'img_v3_001', messageId: 'om_sent_1' }
+    ])
+  })
+
+  it('enforces Feishu upload spec: rejects 0-byte, uploads mp4 as stream/file, downgrades 12 MiB PNG to file, and retries partial failure idempotently (P1 #8)', async () => {
+    const client = makeFakeClient()
+    const dest = {
+      kind: 'open_id' as const,
+      receiveIdType: 'open_id' as const,
+      receiveId: 'ou_owner_1',
+      label: 'owner (ou_owner_1)'
+    }
+
+    // 1. 0-byte attachment rejected before posting text card.
+    await expect(
+      deliverLarkPayload({
+        client,
+        appId: APP_1,
+        botName: 'OpsBot',
+        destination: dest,
+        text: 'Card must not be sent',
+        files: [{ fileName: 'empty.txt', bytes: Buffer.alloc(0) }]
+      })
+    ).rejects.toThrow(/empty \(0 bytes\)/i)
+    expect(client.sendMessage).not.toHaveBeenCalled()
+
+    // 2. MP4 uses fileType: 'stream' + msgType: 'file' (avoids Feishu 230055).
+    // 3. 12 MiB valid PNG (> 10 MiB image cap, <= 20 MiB file cap) auto-downgrades to uploadFile('stream') + msgType 'file'.
+    const bigPng = Buffer.alloc(LARK_OUTBOUND_MAX_IMAGE_BYTES + 2 * 1024 * 1024, 0)
+    PNG_BYTES.copy(bigPng, 0)
+    const specRes = await deliverLarkPayload({
+      client,
+      appId: APP_1,
+      botName: 'OpsBot',
+      destination: dest,
+      files: [
+        { fileName: 'demo.mp4', bytes: Buffer.from('fake-mp4-data') },
+        { fileName: 'huge-diagram.png', bytes: bigPng }
+      ]
+    })
+    expect(client.uploadImage).not.toHaveBeenCalled()
+    expect(client.uploadFile).toHaveBeenCalledTimes(2)
+    expect(client.uploadFile).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ fileName: 'demo.mp4', fileType: 'stream' })
+    )
+    expect(client.uploadFile).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ fileName: 'huge-diagram.png', fileType: 'stream' })
+    )
+    expect(specRes.uploadedFiles.map((f) => [f.fileName, f.kind])).toEqual([
+      ['demo.mp4', 'file'],
+      ['huge-diagram.png', 'file']
+    ])
+
+    // 4. Partial failure retry with same replyId skips already-posted card and first attachment.
+    client.sendMessage.mockReset()
+    client.uploadFile.mockReset()
+    client.uploadImage.mockReset()
+    client.sendMessage
+      .mockResolvedValueOnce({ messageId: 'om_card_1' })
+      .mockResolvedValueOnce({ messageId: 'om_att_0' })
+      .mockRejectedValueOnce(new Error('transient_network_error'))
+      .mockResolvedValueOnce({ messageId: 'om_att_1' })
+    client.uploadFile.mockResolvedValue({ fileKey: 'file_k' })
+
+    const retryInput = {
+      client,
+      appId: APP_1,
+      botName: 'OpsBot',
+      destination: dest,
+      text: 'Summary card',
+      replyId: 'rep-partial-1',
+      files: [
+        { fileName: 'part1.txt', bytes: Buffer.from('one') },
+        { fileName: 'part2.txt', bytes: Buffer.from('two') }
+      ]
+    }
+    await expect(deliverLarkPayload(retryInput)).rejects.toThrow(/transient_network_error/)
+    expect(client.sendMessage).toHaveBeenCalledTimes(3)
+
+    // Retry with same replyId: ONLY sends missing part2.txt (1 sendMessage call, 0 duplicate cards).
+    const recovered = await deliverLarkPayload(retryInput)
+    expect(client.sendMessage).toHaveBeenCalledTimes(4)
+    expect(recovered.messageIds).toEqual(['om_card_1', 'om_att_0', 'om_att_1'])
+    expect(recovered.uploadedFiles.map((f) => f.messageId)).toEqual(['om_att_0', 'om_att_1'])
   })
 })

@@ -135,7 +135,7 @@ export async function actAsBot(
   if (runtime.lookAround.botOfLook(sessionId) && !lookAroundConnectorVerbAllowed(verb, args)) {
     throw new ConnectorActError('look_around_reads_only', LOOK_AROUND_REFUSAL)
   }
-  await throwIfLocalLarkReplyRequired(runtime, sessionId, verb, args)
+  await throwIfLocalLarkReplyRequired(runtime, context, sessionId, verb, args)
   const proactiveCard = verb === 'post' && args.card !== undefined
   if (proactiveCard && args.postAt !== undefined) {
     throw new ConnectorActError('connector_invalid_request', 'Cards cannot be scheduled with --at.')

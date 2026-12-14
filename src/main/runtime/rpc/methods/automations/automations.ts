@@ -19,6 +19,10 @@ import {
 import { recordAutomationSavedCard } from '../../../automation-saved-card'
 import { deleteAutomationRecordingCancelledWait } from '../../../../bots/bot-wait-cancel'
 import { LOOK_AROUND_REFUSAL } from '../../../../bots/bot-look-around-policy'
+import {
+  assertAutomationLarkTargetAllowed,
+  isLarkResultsTarget
+} from '../../../../lark/lark-automation-guard'
 import { automationForClient, readsGoogleRules } from '../../google-rules-for-client'
 import { targetInCallerChat, withCallerHome } from './runs-in-caller-chat'
 import type { Automation } from '../../../../../shared/automations/automation-definition'
@@ -118,6 +122,14 @@ export const AUTOMATION_METHODS = [
     params: AutomationCreate,
     handler: async ({ callerSessionId, runsInDefault, waitInCallerChat, ...params }, context) => {
       refuseFromLookAround(callerSessionId, context)
+      if (isLarkResultsTarget(params.bot?.resultsTo)) {
+        await assertAutomationLarkTargetAllowed({
+          context,
+          callerSessionId,
+          targetBotId: params.bot?.botId,
+          larkTarget: params.bot.resultsTo.lark
+        })
+      }
       const caller = chatOfCaller(callerSessionId, context)
       const inChat =
         params.bot &&
@@ -148,6 +160,30 @@ export const AUTOMATION_METHODS = [
     params: AutomationUpdate,
     handler: async (params, context) => {
       refuseFromLookAround(params.callerSessionId, context)
+      const nextResultsTo = params.updates.bot?.resultsTo
+      if (isLarkResultsTarget(nextResultsTo)) {
+        await assertAutomationLarkTargetAllowed({
+          context,
+          callerSessionId: params.callerSessionId,
+          targetBotId: params.updates.bot?.botId,
+          larkTarget: nextResultsTo.lark
+        })
+      } else {
+        let existing: Automation | undefined
+        try {
+          existing = context.runtime.showAutomation?.(params.id, params.expectedOwner)
+        } catch {
+          existing = undefined
+        }
+        if (isLarkResultsTarget(existing?.bot?.resultsTo)) {
+          await assertAutomationLarkTargetAllowed({
+            context,
+            callerSessionId: params.callerSessionId,
+            targetBotId: existing.bot?.botId,
+            larkTarget: existing.bot.resultsTo.lark
+          })
+        }
+      }
       const automation = await context.runtime.updateAutomation(params.id, params.updates, {
         expectedOwner: mutationOwner(params.id, params.expectedOwner, context),
         destination: params.destination,

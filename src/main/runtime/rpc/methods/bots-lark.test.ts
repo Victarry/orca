@@ -116,7 +116,7 @@ describe('BOT_LARK_METHODS', () => {
     rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  it('returns BOT_LARK_OFF for all 16 methods when the switch is off', async () => {
+  it('returns BOT_LARK_OFF for all 17 methods when the switch is off', async () => {
     process.env.ORCA_TEST_LARK_CONNECTOR = '0'
     const sampleParams: Record<string, unknown> = {
       'bots.lark.state': null,
@@ -139,9 +139,21 @@ describe('BOT_LARK_METHODS', () => {
       'bots.lark.cliRead': { bot: 'bot-scout', target: 'oc_123' },
       'bots.lark.cliSend': { bot: 'bot-scout', target: 'owner', text: 'hi' },
       'bots.lark.cliReact': { bot: 'bot-scout', messageId: 'om_1', emoji: 'THUMBSUP' },
-      'bots.lark.cliReply': { callerSessionId: 'sess-1', replyId: 'rep-1', text: 'hi' }
+      'bots.lark.cliReply': {
+        callerSessionId: 'sess-1',
+        replyTicket: 'ticket-1',
+        replyId: 'rep-1',
+        text: 'hi'
+      },
+      'bots.lark.cliUploadChunk': {
+        uploadId: 'up-1',
+        fileName: 'a.txt',
+        totalBytes: 4,
+        offset: 0,
+        contentBase64: 'YWJjZA=='
+      }
     }
-    expect(BOT_LARK_METHODS).toHaveLength(16)
+    expect(BOT_LARK_METHODS).toHaveLength(17)
     for (const method of BOT_LARK_METHODS) {
       const res = await callMethod(method.name, sampleParams[method.name], ctx)
       expect(res, method.name).toEqual({ ok: false, error: BOT_LARK_OFF })
@@ -443,6 +455,19 @@ describe('BOT_LARK_METHODS', () => {
     const liveCode = refreshed.value?.apps.find((entry) => entry.appId === APP_ID)?.pairingCode
     expect(liveCode).toMatch(/^\d{6}$/)
     expect(host.router.getActivePairingCode(APP_ID)).toBe(liveCode)
+
+    // P1 #3: workspace-level bots.lark.cliStatus must NEVER expose pairingCode (key or value).
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: add assertEnabled for cliStatus caller check
+    ;(ctx.runtime.bots as unknown as { assertEnabled: () => void }).assertEnabled = () => {}
+    const cliStatus = await callMethod<{
+      ok: boolean
+      value?: { apps: { appId: string; pendingPairing: boolean }[] }
+    }>('bots.lark.cliStatus', { bot: 'bot-scout' }, ctx)
+    expect(cliStatus.ok).toBe(true)
+    expect(cliStatus.value?.apps[0]?.pendingPairing).toBe(true)
+    const serialized = JSON.stringify(cliStatus)
+    expect(serialized).not.toContain('pairingCode')
+    expect(serialized).not.toContain(liveCode!)
   })
 
   it('awaits ensureLarkHost during startup instead of failing bots.lark.state with lark_off', async () => {

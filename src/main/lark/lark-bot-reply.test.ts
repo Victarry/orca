@@ -9,20 +9,25 @@ import { RuntimeClientError } from '../../cli/runtime/connection/types'
 import { BOT_REPLY_HANDLERS } from '../../cli/bots/bot-reply'
 import type { ReplyTarget } from '../external-conversations/external-conversation-types'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
-import { actAsBot } from '../runtime/rpc/methods/connector-act'
+import { actAsBot, ConnectorActError } from '../runtime/rpc/methods/connector-act'
 import type { RpcContext } from '../runtime/rpc/core'
 import {
   clearLarkReplyDedupeForTests,
+  clearLarkReplyTicketsForTests,
   LARK_LOCAL_REPLY_REQUIRED,
   reactToLarkTurn,
   replyToLarkTurn,
-  resolveActiveLarkReplyContext
+  resolveActiveLarkReplyContext,
+  resolveFrozenLarkReplyContext,
+  throwIfLocalLarkReplyRequired
 } from './lark-bot-reply'
 import type { LarkAppRuntimeState, LarkHostService } from './lark-host-service'
 import type { LarkRestClient } from './lark-rest-client'
 import { LarkStateStore } from './lark-state-store'
 
 const APP_ID = 'cli_aabbccddeeff0011'
+const SESSION_ID = '55555555-5555-4555-8555-555555555555'
+const OTHER_SESSION_ID = '66666666-6666-4666-8666-666666666666'
 const BOT = {
   id: 'bot-1',
   name: 'DevBot',
@@ -36,6 +41,25 @@ async function makeTempDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'orca-lark-bot-reply-'))
   tempDirs.push(dir)
   return dir
+}
+
+function makeCallerContext(runtime: OrcaRuntimeService, verifiedSessionId?: string): RpcContext {
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal RpcContext for unit tests.
+  return {
+    runtime,
+    ...(verifiedSessionId
+      ? {
+          orchestrationCaller: {
+            address: `orca_session_id:${verifiedSessionId}`,
+            terminalHandle: null,
+            paneKey: null,
+            orcaSessionId: verifiedSessionId,
+            sessionId: verifiedSessionId,
+            workspaceId: WORKTREE_ID
+          }
+        }
+      : {})
+  } as unknown as RpcContext
 }
 
 function makeFakeClient() {
@@ -91,6 +115,7 @@ function makeRuntime(client: LarkRestClient, stateStore = new LarkStateStore(':m
 
 afterEach(async () => {
   clearLarkReplyDedupeForTests()
+  clearLarkReplyTicketsForTests()
   vi.restoreAllMocks()
   delete process.env.ORCA_TEST_LARK_CONNECTOR
   delete process.env.ORCA_AGENT_SESSION_ID
@@ -121,7 +146,7 @@ describe('lark-bot-reply', () => {
       place: 'Release Group'
     }
 
-    const ctx = await resolveActiveLarkReplyContext(runtime, 'sess-grp', target)
+    const ctx = await resolveActiveLarkReplyContext(runtime, SESSION_ID, target)
     expect(ctx).not.toBeNull()
     expect(ctx?.destination).toMatchObject({
       kind: 'thread',
@@ -131,7 +156,7 @@ describe('lark-bot-reply', () => {
     const res = await replyToLarkTurn(runtime, ctx!, {
       replyId: 'rep-grp-1',
       text: 'Progress update',
-      sessionId: 'sess-grp'
+      sessionId: SESSION_ID
     })
     expect(res).toMatchObject({ status: 'posted', place: 'Release Group' })
     expect(client.replyMessage).toHaveBeenCalledWith(
@@ -151,11 +176,12 @@ describe('lark-bot-reply', () => {
       place: 'Feishu DM'
     }
 
-    // 1. Turn woken by Feishu/Lark DM -> allowed.
-    const larkWoken = await resolveActiveLarkReplyContext(runtime, 'sess-home', dmTarget, {
+    const larkWoken = await resolveActiveLarkReplyContext(runtime, SESSION_ID, dmTarget, {
       structuredHost: () => ({
         publishedWork: () => ({
+          activeTurn: { turnId: 'turn-dm-1' },
           activeTurnOpener: {
+            itemId: 'item-1',
             body: {
               kind: 'message',
               role: 'user',
@@ -170,8 +196,7 @@ describe('lark-bot-reply', () => {
     expect(larkWoken).not.toBeNull()
     expect(larkWoken?.destination).toMatchObject({ kind: 'chat', chatId: 'oc_dm_1' })
 
-    // 2. Owner typed locally on Mac Desktop in Home Chat -> strictly refused (returns null).
-    const desktopLocal = await resolveActiveLarkReplyContext(runtime, 'sess-home', dmTarget, {
+    const desktopLocal = await resolveActiveLarkReplyContext(runtime, SESSION_ID, dmTarget, {
       structuredHost: () => ({
         publishedWork: () => ({
           activeTurnOpener: {
@@ -186,8 +211,7 @@ describe('lark-bot-reply', () => {
     })
     expect(desktopLocal).toBeNull()
 
-    // 3. Fallback path without publishedWork when turn was typed by owner -> strictly refused.
-    const fallbackTyped = await resolveActiveLarkReplyContext(runtime, 'sess-home', dmTarget, {
+    const fallbackTyped = await resolveActiveLarkReplyContext(runtime, SESSION_ID, dmTarget, {
       structuredHost: () => null,
       readTurn: async () => ({
         turn: {
@@ -206,7 +230,7 @@ describe('lark-bot-reply', () => {
     expect(fallbackTyped).toBeNull()
   })
 
-  it('deduplicates replies by replyId and maps emoji aliases for local reactions', async () => {
+  it('deduplicates replies by replyId and verifies caller session on local reactions', async () => {
     process.env.ORCA_TEST_LARK_CONNECTOR = '1'
     const client = makeFakeClient()
     const runtime = makeRuntime(client)
@@ -214,6 +238,7 @@ describe('lark-bot-reply', () => {
       botId: BOT.id,
       botName: BOT.name,
       appId: APP_ID,
+      externalId: `${APP_ID}:oc_dm_1`,
       destination: {
         kind: 'chat' as const,
         receiveIdType: 'chat_id' as const,
@@ -221,33 +246,150 @@ describe('lark-bot-reply', () => {
         chatId: 'oc_dm_1',
         label: 'Feishu DM'
       },
-      place: 'Feishu DM'
+      place: 'Feishu DM',
+      isHomeChat: true,
+      activeTurnId: 'turn-1',
+      openerItemId: 'item-1',
+      seamTurnId: 1
     }
 
     const [first, second] = await Promise.all([
-      replyToLarkTurn(runtime, ctx, { replyId: 'idem-1', text: 'Working on it', sessionId: 's1' }),
-      replyToLarkTurn(runtime, ctx, { replyId: 'idem-1', text: 'Working on it', sessionId: 's1' })
+      replyToLarkTurn(runtime, ctx, {
+        replyId: 'idem-1',
+        text: 'Working on it',
+        sessionId: SESSION_ID
+      }),
+      replyToLarkTurn(runtime, ctx, {
+        replyId: 'idem-1',
+        text: 'Working on it',
+        sessionId: SESSION_ID
+      })
     ])
     expect(first).toEqual(second)
     expect(client.sendMessage).toHaveBeenCalledTimes(1)
 
-    // Stub botOfSession via structured registry is bypassed by mocking getConversation on bots?
-    // Test reactToLarkTurn directly with a mocked structured host via vi.spyOn on bot-session-tabs.
     const sessionTabs = await import('../bots/bot-session-tabs')
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: reactToLarkTurn only reads bot.id/name/members from botOfSession.
     vi.spyOn(sessionTabs, 'botOfSession').mockReturnValue(BOT as unknown as Bot)
 
+    // Matching verified caller succeeds.
     const reacted = await reactToLarkTurn(
       runtime,
-      'sess-1',
+      makeCallerContext(runtime, SESSION_ID),
+      SESSION_ID,
       `lark:${APP_ID}:oc_dm_1:om_msg_99`,
       ':thumbsup:'
     )
     expect(reacted).toEqual({ ok: true })
     expect(client.addReaction).toHaveBeenCalledWith('om_msg_99', 'THUMBSUP')
+
+    // Mismatched or unverified caller is strictly rejected (P1 #1).
+    await expect(
+      reactToLarkTurn(
+        runtime,
+        makeCallerContext(runtime, OTHER_SESSION_ID),
+        SESSION_ID,
+        `lark:${APP_ID}:oc_dm_1:om_msg_99`,
+        ':thumbsup:'
+      )
+    ).rejects.toMatchObject({ code: 'connector_refused' })
+
+    await expect(
+      reactToLarkTurn(
+        runtime,
+        makeCallerContext(runtime),
+        SESSION_ID,
+        `lark:${APP_ID}:oc_dm_1:om_msg_99`,
+        ':thumbsup:'
+      )
+    ).rejects.toMatchObject({ code: 'connector_refused' })
   })
 
-  it('throws lark_local_reply_required from actAsBot on a Lark turn before touching Orca Cloud', async () => {
+  it('freezes Home Chat turn/DM in replyTicket and rejects phase-2 delivery if Home Chat switches from DM A to DM B (P1 #9)', async () => {
+    process.env.ORCA_TEST_LARK_CONNECTOR = '1'
+    const client = makeFakeClient()
+    const baseRuntime = makeRuntime(client)
+    const dmTarget: ReplyTarget = {
+      key: { source: 'lark', externalId: `${APP_ID}:oc_dm_A` },
+      turnId: 10,
+      worktreeId: WORKTREE_ID,
+      bot: { kind: 'bot-chat', botId: BOT.id },
+      place: 'Feishu DM A'
+    }
+    let activeExternalId = `${APP_ID}:oc_dm_A`
+    let activeTurnId = 'turn-dm-A'
+    let openerItemId = 'opener-A'
+    const structuredHost = () => ({
+      publishedWork: () => ({
+        activeTurn: { turnId: activeTurnId },
+        activeTurnOpener: {
+          itemId: openerItemId,
+          body: {
+            kind: 'message' as const,
+            role: 'user' as const,
+            blocks: [{ type: 'text' as const, text: 'send me the report' }],
+            origin: 'connector' as const,
+            connectorConversation: { source: 'lark' as const, externalId: activeExternalId }
+          }
+        }
+      })
+    })
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test runtime adds external conversation seam.
+    const runtime = Object.assign(baseRuntime, {
+      getExternalConversationSeam: () => ({ replyTarget: () => dmTarget })
+    }) as unknown as OrcaRuntimeService
+
+    // Phase 1: mint frozen ticket bound to DM A / turn-dm-A.
+    let ticketData: { larkReplyTicket?: string; replyId?: string } | undefined
+    try {
+      await throwIfLocalLarkReplyRequired(
+        runtime,
+        makeCallerContext(runtime, SESSION_ID),
+        SESSION_ID,
+        'reply',
+        { upload: { name: 'report.txt', size: 12 }, postId: 'post-A-1' },
+        { structuredHost }
+      )
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConnectorActError)
+      if (error instanceof ConnectorActError) {
+        expect(error.code).toBe(LARK_LOCAL_REPLY_REQUIRED)
+        if (error.data && typeof error.data === 'object') {
+          const d = error.data
+          ticketData = {
+            larkReplyTicket:
+              'larkReplyTicket' in d && typeof d.larkReplyTicket === 'string'
+                ? d.larkReplyTicket
+                : undefined,
+            replyId: 'replyId' in d && typeof d.replyId === 'string' ? d.replyId : undefined
+          }
+        }
+      }
+    }
+    expect(ticketData?.larkReplyTicket).toBeTruthy()
+    expect(ticketData?.replyId).toBe('post-A-1')
+
+    // Between Phase 1 and Phase 2, Home Chat switches from DM A to DM B!
+    activeExternalId = `${APP_ID}:oc_dm_B`
+    activeTurnId = 'turn-dm-B'
+    openerItemId = 'opener-B'
+
+    // Phase 2 MUST refuse and NEVER re-address to DM B.
+    expect(() =>
+      resolveFrozenLarkReplyContext(
+        runtime,
+        {
+          ticketId: ticketData!.larkReplyTicket!,
+          verifiedSessionId: SESSION_ID,
+          replyId: ticketData!.replyId!
+        },
+        { structuredHost }
+      )
+    ).toThrow(/changed|refusing/i)
+    expect(client.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('throws lark_local_reply_required with frozen ticket from actAsBot before touching Orca Cloud', async () => {
     process.env.ORCA_TEST_LARK_CONNECTOR = '1'
     const client = makeFakeClient()
     const baseRuntime = makeRuntime(client)
@@ -270,35 +412,37 @@ describe('lark-bot-reply', () => {
       getConnectorCloud,
       getExternalConversationSeam: () => ({ replyTarget: () => target })
     }) as unknown as OrcaRuntimeService
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: actAsBot only reads runtime from RpcContext.
-    const rpcContext = { runtime } as unknown as RpcContext
 
     await expect(
       actAsBot(
         {
-          sessionId: 'sess-lark',
+          sessionId: SESSION_ID,
           verb: 'reply',
           args: { upload: { name: 'report.txt', size: 16 }, postId: 'p1' }
         },
-        rpcContext
+        makeCallerContext(runtime, SESSION_ID)
       )
-    ).rejects.toMatchObject({ code: LARK_LOCAL_REPLY_REQUIRED })
+    ).rejects.toMatchObject({
+      code: LARK_LOCAL_REPLY_REQUIRED,
+      data: { larkReplyTicket: expect.any(String), replyId: 'p1' }
+    })
     expect(getConnectorCloud).not.toHaveBeenCalled()
   })
 
-  it('routes `orca bot reply --file` to local bots.lark.cliReply on lark_local_reply_required and skips it on non-Lark turns', async () => {
+  it('routes `orca bot reply --file` to ticket-bound local bots.lark.cliReply with file bytes and skips it on non-Lark turns', async () => {
     const dir = await makeTempDir()
     const filePath = join(dir, 'report.txt')
     await writeFile(filePath, 'hello attachment', 'utf8')
-    process.env.ORCA_AGENT_SESSION_ID = '55555555-5555-4555-8555-555555555555'
+    process.env.ORCA_AGENT_SESSION_ID = SESSION_ID
     vi.spyOn(console, 'log').mockImplementation(() => {})
 
-    // 1. Lark-woken turn: connector.act returns lark_local_reply_required -> switches to bots.lark.cliReply.
+    // 1. Lark-woken turn: connector.act returns lark_local_reply_required with frozen ticket -> switches to bots.lark.cliReply.
     const larkCall = vi.fn(async (method: string) => {
       if (method === 'connector.act') {
         throw new RuntimeClientError(
           LARK_LOCAL_REPLY_REQUIRED,
-          'Local Feishu / Lark turn requires bots.lark.cliReply.'
+          'Local Feishu / Lark turn requires bots.lark.cliReply.',
+          { larkReplyTicket: 'ticket-frozen-1', replyId: 'reply-frozen-1' }
         )
       }
       if (method === 'bots.lark.cliReply') {
@@ -328,9 +472,16 @@ describe('lark-bot-reply', () => {
     expect(larkCall).toHaveBeenLastCalledWith(
       'bots.lark.cliReply',
       expect.objectContaining({
-        callerSessionId: '55555555-5555-4555-8555-555555555555',
+        callerSessionId: SESSION_ID,
+        replyTicket: 'ticket-frozen-1',
+        replyId: 'reply-frozen-1',
         text: 'See attached',
-        filePaths: [filePath]
+        files: [
+          {
+            fileName: 'report.txt',
+            contentBase64: Buffer.from('hello attachment', 'utf8').toString('base64')
+          }
+        ]
       }),
       expect.any(Object)
     )

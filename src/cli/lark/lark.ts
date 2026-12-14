@@ -2,12 +2,13 @@
 import { randomUUID } from 'node:crypto'
 import { readInjectedAgentSessionId } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import type { ConnectorLarkResult } from '../../shared/connector-bot-lark-contract'
-import type {
-  LarkCliChatsResult,
-  LarkCliReactResult,
-  LarkCliReadResult,
-  LarkCliSendResult,
-  LarkCliStatusResult
+import {
+  LARK_CLI_MAX_FILES_PER_SEND,
+  type LarkCliChatsResult,
+  type LarkCliReactResult,
+  type LarkCliReadResult,
+  type LarkCliSendResult,
+  type LarkCliStatusResult
 } from '../../shared/rpc-contract/bots-lark-cli-params'
 import {
   getOptionalPositiveIntegerFlag,
@@ -19,7 +20,7 @@ import type { CommandHandler, HandlerContext } from '../dispatch/dispatch'
 import { printResult } from '../output/command-result-output'
 import { RuntimeClientError } from '../runtime/connection/types'
 import { readMessageText } from '../slack/slack-action-args'
-import { localFile } from '../slack/slack-action-files'
+import { prepareCliLarkFileInputs } from './lark-cli-files'
 import {
   formatLarkChats,
   formatLarkReact,
@@ -27,8 +28,6 @@ import {
   formatLarkSend,
   formatLarkStatus
 } from './lark-format'
-
-const LARK_MAX_FILES_PER_SEND = 10
 
 function callerAndBot(flags: HandlerContext['flags']): {
   callerSessionId?: string
@@ -101,10 +100,10 @@ export const LARK_HANDLERS: Record<string, CommandHandler> = {
     }
     const text = await readMessageText(flags, cwd, false)
     const rawPaths = getPresentNonBlankRepeatedStringFlag(flags, 'file')
-    if (rawPaths.length > LARK_MAX_FILES_PER_SEND) {
+    if (rawPaths.length > LARK_CLI_MAX_FILES_PER_SEND) {
       throw new RuntimeClientError(
         'invalid_argument',
-        `At most ${LARK_MAX_FILES_PER_SEND} --file attachments are allowed per send.`
+        `At most ${LARK_CLI_MAX_FILES_PER_SEND} --file attachments are allowed per send.`
       )
     }
     if (!text && rawPaths.length === 0) {
@@ -113,16 +112,25 @@ export const LARK_HANDLERS: Record<string, CommandHandler> = {
         'Pass --text, --text-file, or at least one --file attachment.'
       )
     }
-    const files = await Promise.all(rawPaths.map((path) => localFile(cwd, path)))
+    const baseCaller = callerAndBot(flags)
+    const files = await prepareCliLarkFileInputs({
+      client,
+      cwd,
+      rawPaths,
+      callerParams: {
+        ...(baseCaller.callerSessionId ? { callerSessionId: baseCaller.callerSessionId } : {}),
+        ...(baseCaller.bot ? { bot: baseCaller.bot } : {})
+      }
+    })
     const replyTo = getOptionalStringFlag(flags, 'reply-to')?.trim()
     const title = getOptionalStringFlag(flags, 'title')?.trim()
     const response = await client.call<ConnectorLarkResult<LarkCliSendResult>>(
       'bots.lark.cliSend',
       {
-        ...callerAndBot(flags),
+        ...baseCaller,
         target,
         ...(text ? { text } : {}),
-        ...(files.length > 0 ? { filePaths: files.map((file) => file.path) } : {}),
+        ...(files.length > 0 ? { files } : {}),
         mode: usePlain ? 'plain' : 'card',
         ...(replyTo ? { replyTo } : {}),
         ...(title ? { title } : {}),

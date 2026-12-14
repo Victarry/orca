@@ -10,23 +10,101 @@ import type {
 } from '../../shared/rpc-contract/bots-lark-cli-params'
 import type { LarkHostService } from './lark-host-service'
 import { parseLarkInboundMessage } from './lark-message-text'
+import type { LarkReadScope } from './lark-proactive-guard'
 import { parseLarkTargetInput, resolveLarkAppAndClient } from './lark-proactive-target'
 
 const MAX_LIST_CHAT_PAGES = 5
+
+async function listScopedChats(input: {
+  host: Pick<LarkHostService, 'listAppStates' | 'getRestClient' | 'credentialStore' | 'stateStore'>
+  bot: Pick<Bot, 'id' | 'name'>
+  scope: LarkReadScope
+  appId?: string
+  query?: string
+}): Promise<LarkCliChatsResult> {
+  const { host, bot, scope, appId, query } = input
+  if (!scope.appId || (!scope.chatId && !scope.threadId)) {
+    if (appId) {
+      throw new Error(
+        `Refused: cannot inspect Feishu / Lark app "${appId}" during a non-owner turn.`
+      )
+    }
+    return { bot: bot.name, owners: [], chats: [], threads: [] }
+  }
+  if (appId && appId !== scope.appId) {
+    throw new Error(
+      `Refused: cannot inspect Feishu / Lark app "${appId}" during a non-owner turn bound to "${scope.appId}".`
+    )
+  }
+  const allApps = await host.listAppStates(bot.id)
+  if (!allApps.some((entry) => entry.appId === scope.appId)) {
+    return { bot: bot.name, owners: [], chats: [], threads: [] }
+  }
+  const chats: LarkCliChatItem[] = []
+  const threads: LarkCliThreadItem[] = []
+  const thread = scope.threadId
+    ? host.stateStore.findThread(scope.appId, { threadId: scope.threadId })
+    : null
+  const scopedChatId = scope.chatId ?? thread?.chatId
+  if (scopedChatId) {
+    let chatName = scopedChatId
+    try {
+      const { client } = await resolveLarkAppAndClient(host, bot, scope.appId)
+      const info = await client.getChatInfo?.(scopedChatId).catch(() => null)
+      if (info?.name) {
+        chatName = info.name
+      }
+    } catch {
+      // Fall back to the waking chat ID without enumerating other chats.
+    }
+    if (
+      !query ||
+      chatName.toLowerCase().includes(query) ||
+      scopedChatId.toLowerCase().includes(query)
+    ) {
+      chats.push({
+        appId: scope.appId,
+        chatId: scopedChatId,
+        name: chatName,
+        ref: `lark:${scope.appId}:${scopedChatId}`
+      })
+    }
+  }
+  if (thread) {
+    if (
+      !query ||
+      thread.threadId.toLowerCase().includes(query) ||
+      thread.chatId.toLowerCase().includes(query)
+    ) {
+      threads.push({
+        appId: scope.appId,
+        threadId: thread.threadId,
+        chatId: thread.chatId,
+        rootMessageId: thread.rootMessageId,
+        updatedAt: thread.updatedAt
+      })
+    }
+  }
+  return { bot: bot.name, owners: [], chats, threads }
+}
 
 export async function listLarkCliChats(input: {
   host: Pick<LarkHostService, 'listAppStates' | 'getRestClient' | 'credentialStore' | 'stateStore'>
   bot: Pick<Bot, 'id' | 'name'>
   appId?: string
   search?: string
+  readScope?: LarkReadScope
 }): Promise<LarkCliChatsResult> {
-  const { host, bot, appId, search } = input
+  const { host, bot, appId, search, readScope } = input
+  const query = search?.trim().toLowerCase()
+  if (readScope) {
+    return listScopedChats({ host, bot, scope: readScope, appId, query })
+  }
   const allApps = await host.listAppStates(bot.id)
   const selectedApps = appId ? allApps.filter((entry) => entry.appId === appId) : allApps
   if (appId && selectedApps.length === 0) {
     throw new Error(`Feishu / Lark app "${appId}" is not linked to bot "${bot.name}".`)
   }
-  const query = search?.trim().toLowerCase()
   const owners: LarkCliOwnerTarget[] = []
   const chats: LarkCliChatItem[] = []
   const threads: LarkCliThreadItem[] = []
@@ -91,11 +169,13 @@ export async function listLarkCliChats(input: {
 }
 
 export async function readLarkCliMessages(input: {
-  host: Pick<LarkHostService, 'listAppStates' | 'getRestClient' | 'credentialStore'>
+  host: Pick<LarkHostService, 'listAppStates' | 'getRestClient' | 'credentialStore'> &
+    Partial<Pick<LarkHostService, 'stateStore'>>
   bot: Pick<Bot, 'id' | 'name'>
   target: string
   appId?: string
   limit?: number
+  readScope?: LarkReadScope
 }): Promise<LarkCliReadResult> {
   const parsed = parseLarkTargetInput(input.target, input.appId)
   if (parsed.kind !== 'chat' && parsed.kind !== 'thread') {
@@ -103,15 +183,48 @@ export async function readLarkCliMessages(input: {
       `Cannot read "${input.target}": pass a chat ID (oc_...) or thread ID (omt_...).`
     )
   }
-  const { app, client } = await resolveLarkAppAndClient(input.host, input.bot, parsed.appId)
+  let effectiveAppId = parsed.appId
+  if (input.readScope) {
+    const scope = input.readScope
+    if (!scope.appId || (!scope.chatId && !scope.threadId)) {
+      throw new Error(
+        'Refused: non-owner turns may only read the Feishu / Lark conversation that woke them.'
+      )
+    }
+    if (effectiveAppId && effectiveAppId !== scope.appId) {
+      throw new Error(
+        `Refused: cannot read Feishu / Lark app "${effectiveAppId}" during a non-owner turn bound to "${scope.appId}".`
+      )
+    }
+    effectiveAppId = scope.appId
+    const scopedChatId =
+      scope.chatId ??
+      (scope.threadId
+        ? input.host.stateStore?.findThread(scope.appId, { threadId: scope.threadId })?.chatId
+        : undefined)
+    if (parsed.kind === 'chat' && parsed.chatId !== scopedChatId) {
+      throw new Error(
+        `Refused: cannot read chat "${parsed.chatId}" outside the active waking Feishu / Lark conversation.`
+      )
+    }
+    if (parsed.kind === 'thread' && parsed.threadId !== scope.threadId) {
+      throw new Error(
+        `Refused: cannot read thread "${parsed.threadId}" outside the active waking Feishu / Lark conversation.`
+      )
+    }
+  }
+  const { app, client } = await resolveLarkAppAndClient(input.host, input.bot, effectiveAppId)
   const containerId = parsed.kind === 'thread' ? parsed.threadId : parsed.chatId
   const containerIdType = parsed.kind === 'thread' ? 'thread' : 'chat'
   const listed = await client.listMessages({
     containerId,
     containerIdType,
-    pageSize: input.limit ?? 20
+    pageSize: input.limit ?? 20,
+    sortType: 'ByCreateTimeDesc'
   })
-  const messages: LarkCliReadMessage[] = listed.items.map((item) => {
+  // Feishu returns newest-first with ByCreateTimeDesc; reverse to chronological ascending order for display.
+  const chronological = listed.items.toReversed()
+  const messages: LarkCliReadMessage[] = chronological.map((item) => {
     const decoded = parseLarkInboundMessage(item.msgType, item.bodyContent ?? '', [])
     return {
       messageId: item.messageId,

@@ -8,6 +8,7 @@ import {
 } from '../arguments/args'
 import { unknownCommandData } from './command-suggestion'
 import { formatCommandScopedFlagHelp } from './command-scoped-flag-help'
+import { formatLarkFlagHelp } from './lark-flag-help'
 import { FLAG_HELP_TEXT } from './flag-help-text'
 import { ROOT_HELP_TEXT_PRIMARY } from './root-help-text-primary'
 import { ROOT_HELP_TEXT_SECONDARY } from './root-help-text-secondary'
@@ -89,7 +90,7 @@ export function formatGroupHelp(specs: CommandSpec[], groupPath: string[]): stri
 
 function formatCommandFlagHelp(flag: string, commandPath: string[]): string {
   const command = commandPath.join(' ')
-  const scopedHelp = formatCommandScopedFlagHelp(command, flag)
+  const scopedHelp = formatLarkFlagHelp(command, flag) ?? formatCommandScopedFlagHelp(command, flag)
   if (scopedHelp) {
     return scopedHelp
   }

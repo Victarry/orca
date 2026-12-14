@@ -488,4 +488,230 @@ describe('Lark inbound attachment preparation & security guards', () => {
     expect(prepared.inlineImages).toHaveLength(1)
     expect(prepared.text).toContain('[attachment skipped: clip.mp4 (exceeds 20 MiB limit)]')
   })
+
+  it('allocates unified 6 MiB Pi inline image budget and downgrades excess valid PNG to @<storePath> without dropping it (P1 #11)', async () => {
+    const { store } = createTempStore()
+    const size35MiB = Math.floor(3.5 * 1024 * 1024)
+    const png1 = Buffer.alloc(size35MiB, 1)
+    const png2 = Buffer.alloc(size35MiB, 2)
+    PNG_BYTES.copy(png1, 0)
+    PNG_BYTES.copy(png2, 0)
+
+    const client = makeRestClient(
+      tokenFetch((url) => {
+        if (url.includes('/resources/img_first')) {
+          return new Response(png1, { status: 200, headers: { 'Content-Type': 'image/png' } })
+        }
+        return new Response(png2, { status: 200, headers: { 'Content-Type': 'image/png' } })
+      })
+    )
+    const routed = makeRouted({
+      bot: makeTestBot({ id: 'bot-scout', name: 'Scout', agent: 'pi' }),
+      text: 'compare these two screenshots',
+      attachments: [
+        { kind: 'image', fileKey: 'img_first', resourceType: 'image' },
+        { kind: 'image', fileKey: 'img_second', resourceType: 'image' }
+      ]
+    })
+
+    const prepared = await prepareLarkInboundMessage(client, routed, {
+      storeFile: (name, bytes) => store.storeFile(name, bytes)
+    })
+    expect(prepared.aborted).toBe(false)
+    // First 3.5 MiB PNG fits in 3.75 MiB single cap & 6 MiB total budget -> inline.
+    expect(prepared.inlineImages).toHaveLength(1)
+    expect(readFileSync(prepared.inlineImages[0]!).byteLength).toBe(size35MiB)
+    // Second 3.5 MiB PNG exceeds remaining 2.5 MiB budget -> downgraded to @<storePath> in text, intact on disk.
+    const match = prepared.text.match(/@(\S+image-2\.png)/)
+    expect(match).not.toBeNull()
+    expect(readFileSync(match![1]!).byteLength).toBe(size35MiB)
+  })
+
+  it('preserves per-conversation FIFO order across slow attachment + fast text and aborts mid-download on clearApp (P1 #10)', async () => {
+    const { store } = createTempStore()
+    let releaseSlow!: () => void
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve
+    })
+    const deliveredTexts: string[] = []
+    const sendMessages: unknown[] = []
+    let observedSignal: AbortSignal | undefined
+
+    const downloadMessageResource = vi.fn(
+      async (input: { fileKey: string; signal?: AbortSignal }) => {
+        observedSignal = input.signal
+        if (input.fileKey === 'img_slow') {
+          await new Promise<void>((resolve, reject) => {
+            const onAbort = () => {
+              const err = new Error('aborted')
+              err.name = 'AbortError'
+              reject(err)
+            }
+            input.signal?.addEventListener('abort', onAbort, { once: true })
+            void slowGate.then(() => {
+              input.signal?.removeEventListener('abort', onAbort)
+              resolve()
+            })
+          })
+        }
+        return { bytes: PNG_BYTES, contentType: 'image/png' }
+      }
+    )
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: stub REST client for ordering & cancellation test.
+    const client = {
+      downloadMessageResource,
+      sendMessage: vi.fn(async (input: unknown) => {
+        sendMessages.push(input)
+        return { messageId: 'om_status_1' }
+      }),
+      replyMessage: vi.fn(async () => ({ messageId: 'om_reply_1' })),
+      addReaction: vi.fn(async () => ({ reactionId: 'r1' })),
+      deleteMessage: vi.fn(async () => undefined)
+    } as unknown as LarkRestClient
+
+    let connected = true
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: stub ExternalConversationSeam recording arrival order.
+    const seam = {
+      watch: () => () => {},
+      linkedChat: () => deliveredTexts.length > 0,
+      start: vi.fn(async (_h: unknown, _k: unknown, _id: string, input: { prompt: string }) => {
+        deliveredTexts.push(input.prompt)
+        return { initial: { outcome: 'accepted' as const } }
+      }),
+      send: vi.fn(async (_h: unknown, _k: unknown, _id: string, input: { text: string }) => {
+        deliveredTexts.push(input.text)
+        return { outcome: 'accepted' as const }
+      })
+    } as unknown as ExternalConversationSeam
+
+    const bridge = new LarkBridge({
+      seam: () => seam,
+      host: () => ({}),
+      stateStore: new LarkStateStore(':memory:'),
+      getClient: () => (connected ? client : null),
+      listConnectedAppIds: () => (connected ? [APP_ID] : []),
+      getBotNameForApp: () => 'Scout',
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: unused in dispatchInbound.
+      getRouter: () => ({}) as LarkRouter,
+      storeFile: (name, bytes) => store.storeFile(name, bytes)
+    })
+
+    // 1. Same DM: slow attachment arrives first, fast correction arrives immediately after.
+    const slowMsg = bridge.dispatchInbound(
+      makeRouted({
+        text: 'first-with-image',
+        event: { ...makeRouted().event, messageId: 'om_1', chatId: 'oc_dm_order' },
+        attachments: [{ kind: 'image', fileKey: 'img_slow', resourceType: 'image' }]
+      })
+    )
+    const fastCorrection = bridge.dispatchInbound(
+      makeRouted({
+        text: 'second-correction-text',
+        event: { ...makeRouted().event, messageId: 'om_2', chatId: 'oc_dm_order', msgType: 'text' },
+        attachments: []
+      })
+    )
+    await Promise.resolve()
+    await Promise.resolve()
+    // Fast correction MUST wait behind slow attachment in the same DM.
+    expect(deliveredTexts).toEqual([])
+    releaseSlow()
+    await Promise.all([slowMsg, fastCorrection])
+    expect(deliveredTexts).toEqual(['first-with-image', 'second-correction-text'])
+
+    // 2. App unbind mid-download aborts signal and suppresses Thinking card + seam wake.
+    deliveredTexts.length = 0
+    sendMessages.length = 0
+    let releaseStuck!: () => void
+    const stuckGate = new Promise<void>((resolve) => {
+      releaseStuck = resolve
+    })
+    downloadMessageResource.mockImplementationOnce(async (input: { signal?: AbortSignal }) => {
+      observedSignal = input.signal
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          const err = new Error('aborted')
+          err.name = 'AbortError'
+          reject(err)
+        }
+        input.signal?.addEventListener('abort', onAbort, { once: true })
+        void stuckGate.then(resolve)
+      })
+      return { bytes: PNG_BYTES, contentType: 'image/png' }
+    })
+
+    const inFlight = bridge.dispatchInbound(
+      makeRouted({
+        text: 'during-unbind',
+        event: { ...makeRouted().event, messageId: 'om_3', chatId: 'oc_dm_unbind' },
+        attachments: [{ kind: 'image', fileKey: 'img_stuck', resourceType: 'image' }]
+      })
+    )
+    await vi.waitFor(() => expect(observedSignal).toBeDefined())
+    connected = false
+    bridge.clearApp(APP_ID)
+    expect(observedSignal?.aborted).toBe(true)
+    await inFlight
+    releaseStuck()
+    expect(sendMessages).toHaveLength(0)
+    expect(deliveredTexts).toEqual([])
+  })
+
+  it('caps host-wide concurrent inbound attachment downloads across simultaneous chats (P1 #10)', async () => {
+    const { store } = createTempStore()
+    let active = 0
+    let peak = 0
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: stub REST client measuring download concurrency.
+    const client = {
+      downloadMessageResource: vi.fn(async () => {
+        active += 1
+        peak = Math.max(peak, active)
+        await new Promise<void>((resolve) => queueMicrotask(resolve))
+        await new Promise<void>((resolve) => queueMicrotask(resolve))
+        active -= 1
+        return { bytes: PNG_BYTES, contentType: 'image/png' }
+      }),
+      sendMessage: vi.fn(async () => ({ messageId: 'om_status' })),
+      replyMessage: vi.fn(async () => ({ messageId: 'om_reply' })),
+      addReaction: vi.fn(async () => ({ reactionId: 'r1' })),
+      deleteMessage: vi.fn(async () => undefined)
+    } as unknown as LarkRestClient
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: stub seam accepting starts.
+    const seam = {
+      watch: () => () => {},
+      linkedChat: () => false,
+      start: vi.fn(async () => ({ initial: { outcome: 'accepted' as const } })),
+      send: vi.fn(async () => ({ outcome: 'accepted' as const }))
+    } as unknown as ExternalConversationSeam
+
+    const bridge = new LarkBridge({
+      seam: () => seam,
+      host: () => ({}),
+      stateStore: new LarkStateStore(':memory:'),
+      getClient: () => client,
+      listConnectedAppIds: () => [APP_ID],
+      getBotNameForApp: () => 'Scout',
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: unused in dispatchInbound.
+      getRouter: () => ({}) as LarkRouter,
+      storeFile: (name, bytes) => store.storeFile(name, bytes),
+      maxConcurrentDownloads: 2
+    })
+
+    await Promise.all(
+      [1, 2, 3, 4].map((idx) =>
+        bridge.dispatchInbound(
+          makeRouted({
+            text: `chat-${idx}`,
+            event: { ...makeRouted().event, messageId: `om_c_${idx}`, chatId: `oc_c_${idx}` },
+            attachments: [
+              { kind: 'image', fileKey: `img_${idx}_a`, resourceType: 'image' },
+              { kind: 'image', fileKey: `img_${idx}_b`, resourceType: 'image' }
+            ]
+          })
+        )
+      )
+    )
+    expect(peak).toBeLessThanOrEqual(2)
+    expect(client.downloadMessageResource).toHaveBeenCalledTimes(8)
+  })
 })

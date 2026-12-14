@@ -1,5 +1,5 @@
-// Per-account Orca Cloud allowlist gate for the Feishu/Lark connector. Off before sign-in loads,
-// while signed out, or when absent from capabilities; a dev build may force it on for tests/rigs.
+// Feishu/Lark connector gate: respects local override (ORCA_LARK_CONNECTOR / packaged local default),
+// falling back to Orca Cloud allowlist capabilities or test rig override.
 import { ORCA_CLOUD_LARK_CONNECTOR_FLAG } from '../../shared/orca-profiles/orca-cloud-capabilities'
 import { unshippedTestSwitchOn } from '../../shared/app-lifecycle/unshipped-test-switch'
 import {

@@ -1,11 +1,14 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LARK_CLI_MAX_CHUNK_BYTES } from '../../shared/rpc-contract/bots-lark-cli-params'
 import { normalizeCommandPositionals, parseArgs, validateCommandAndFlags } from '../arguments/args'
 import { getPresentNonBlankRepeatedStringFlag } from '../arguments/flags'
+import { formatCommandHelp } from '../discovery/help'
 import { dispatch, type HandlerContext } from '../dispatch/dispatch'
 import { COMMAND_SPECS } from '../specs'
+import { LARK_COMMAND_SPECS } from '../specs/lark'
 
 const COMMAND_PATHS = COMMAND_SPECS.flatMap((spec) =>
   spec.aliases ? [spec.path, ...spec.aliases] : [spec.path]
@@ -75,16 +78,35 @@ describe('orca lark CLI specs and dispatch', () => {
     expect(readParsed.flags.get('limit')).toBe('15')
   })
 
-  it('dispatches status, chats, read, send (with --text-file and --file), and react via local RPCs', async () => {
+  it('renders Feishu/Lark-specific --help descriptions instead of unrelated global flag descriptions', () => {
+    const sendSpec = LARK_COMMAND_SPECS.find((s) => s.path.join(' ') === 'lark send')!
+    const sendHelp = formatCommandHelp(sendSpec)
+    expect(sendHelp).toContain('Feishu / Lark App ID')
+    expect(sendHelp).toContain('Optional heading prepended to the message or card')
+    expect(sendHelp).toContain('Local file or image attachment')
+    expect(sendHelp).toContain('Reply directly to a specific message ID')
+    expect(sendHelp).not.toContain('bundle ID, or pid:N')
+    expect(sendHelp).not.toContain('Custom title for the terminal tab')
+
+    const readSpec = LARK_COMMAND_SPECS.find((s) => s.path.join(' ') === 'lark read')!
+    const readHelp = formatCommandHelp(readSpec)
+    expect(readHelp).toContain('Feishu / Lark App ID')
+    expect(readHelp).toContain('ByCreateTimeDesc')
+    expect(readHelp).not.toContain('bundle ID, or pid:N')
+  })
+
+  it('dispatches status, send (inline bytes for small files, chunked upload for large files), and react', async () => {
     const dir = await makeTempDir()
     const bodyPath = join(dir, 'msg.md')
     const attachPath = join(dir, 'notes.txt')
+    const largePath = join(dir, 'large.bin')
     await writeFile(bodyPath, 'Release notes body', 'utf8')
     await writeFile(attachPath, 'attached content', 'utf8')
+    await writeFile(largePath, Buffer.alloc(LARK_CLI_MAX_CHUNK_BYTES + 128, 0x41))
     process.env.ORCA_AGENT_SESSION_ID = '55555555-5555-4555-8555-555555555555'
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
 
-    const call = vi.fn(async (method: string) => {
+    const call = vi.fn(async (method: string, params?: Record<string, unknown>) => {
       if (method === 'bots.lark.cliStatus') {
         return {
           id: '1',
@@ -97,11 +119,26 @@ describe('orca lark CLI specs and dispatch', () => {
                 {
                   appId: 'cli_aabbccddeeff0011',
                   region: 'feishu',
-                  botId: 'bot-1',
                   ownerOpenId: 'ou_1',
-                  wsState: 'connected'
+                  wsState: 'connected',
+                  pendingPairing: false
                 }
               ]
+            }
+          },
+          _meta: { runtimeId: 'local' }
+        }
+      }
+      if (method === 'bots.lark.cliUploadChunk') {
+        return {
+          id: 'u',
+          ok: true as const,
+          result: {
+            ok: true,
+            value: {
+              uploadId: String(params?.uploadId ?? 'u1'),
+              receivedBytes: Number(params?.offset ?? 0) + 1,
+              complete: true
             }
           },
           _meta: { runtimeId: 'local' }
@@ -151,6 +188,7 @@ describe('orca lark CLI specs and dispatch', () => {
     await dispatch(['lark', 'status'], { client, cwd: dir, json: false, flags: new Map() })
     expect(log).toHaveBeenCalledWith(expect.stringContaining('cli_aabbccddeeff0011'))
 
+    // Small file transfers inline bytes (no host filePaths sent over RPC).
     await dispatch(['lark', 'send'], {
       client,
       cwd: dir,
@@ -168,9 +206,36 @@ describe('orca lark CLI specs and dispatch', () => {
         callerSessionId: '55555555-5555-4555-8555-555555555555',
         target: 'owner',
         text: 'Release notes body',
-        filePaths: [attachPath],
+        files: [
+          {
+            fileName: 'notes.txt',
+            contentBase64: Buffer.from('attached content', 'utf8').toString('base64')
+          }
+        ],
         mode: 'card',
         title: 'Release'
+      })
+    )
+    const sentPayload = call.mock.calls.find(([m]) => m === 'bots.lark.cliSend')?.[1]
+    expect(sentPayload).not.toHaveProperty('filePaths')
+
+    // Large file (>384 KiB) chunks over bots.lark.cliUploadChunk and sends uploadId reference.
+    call.mockClear()
+    await dispatch(['lark', 'send'], {
+      client,
+      cwd: dir,
+      json: false,
+      flags: new Map<string, string | boolean>([
+        ['target', 'owner'],
+        ['file', 'large.bin']
+      ])
+    })
+    const chunkCalls = call.mock.calls.filter(([m]) => m === 'bots.lark.cliUploadChunk')
+    expect(chunkCalls).toHaveLength(2)
+    expect(call).toHaveBeenLastCalledWith(
+      'bots.lark.cliSend',
+      expect.objectContaining({
+        files: [expect.objectContaining({ fileName: 'large.bin', uploadId: expect.any(String) })]
       })
     )
 
@@ -202,5 +267,61 @@ describe('orca lark CLI specs and dispatch', () => {
         ])
       })
     ).rejects.toThrow(/either --card or --plain/i)
+  })
+
+  it('rejects symlink attachments, empty 0-byte files, and out-of-workspace files in agent sessions', async () => {
+    const dir = await makeTempDir()
+    const outsideDir = await makeTempDir()
+    const secretFile = join(outsideDir, 'secret.txt')
+    const linkInWorkspace = join(dir, 'sneaky.txt')
+    const emptyFile = join(dir, 'empty.txt')
+    await writeFile(secretFile, 'top secret', 'utf8')
+    await symlink(secretFile, linkInWorkspace)
+    await writeFile(emptyFile, Buffer.alloc(0))
+
+    const call = vi.fn()
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: CLI handlers only invoke client.call.
+    const client = { call } as unknown as HandlerContext['client']
+
+    // Symlink rejected even for human owner CLI.
+    await expect(
+      dispatch(['lark', 'send'], {
+        client,
+        cwd: dir,
+        json: false,
+        flags: new Map<string, string | boolean>([
+          ['target', 'owner'],
+          ['file', 'sneaky.txt']
+        ])
+      })
+    ).rejects.toThrow(/symbolic link/i)
+
+    // 0-byte empty file rejected before any RPC call.
+    await expect(
+      dispatch(['lark', 'send'], {
+        client,
+        cwd: dir,
+        json: false,
+        flags: new Map<string, string | boolean>([
+          ['target', 'owner'],
+          ['file', 'empty.txt']
+        ])
+      })
+    ).rejects.toThrow(/empty \(0 bytes\)/i)
+
+    // Out-of-workspace path rejected when running inside an agent session.
+    process.env.ORCA_AGENT_SESSION_ID = '55555555-5555-4555-8555-555555555555'
+    await expect(
+      dispatch(['lark', 'send'], {
+        client,
+        cwd: dir,
+        json: false,
+        flags: new Map<string, string | boolean>([
+          ['target', 'owner'],
+          ['file', secretFile]
+        ])
+      })
+    ).rejects.toThrow(/outside the workspace/i)
+    expect(call).not.toHaveBeenCalled()
   })
 })

@@ -124,4 +124,127 @@ describe('installLarkHost (switch OFF dark & free)', () => {
     expect(loadService).toHaveBeenCalledTimes(1)
     installed.stop()
   })
+
+  it('automatically retries with bounded backoff after a transient startup failure without any new RPC (P1 #12)', async () => {
+    let starts = 0
+    const { LarkHostService } = await import('./lark-host-service')
+    class TransientFailService extends LarkHostService {
+      override async start(): Promise<void> {
+        starts += 1
+        if (starts === 1) {
+          throw new Error('temporary credential read error')
+        }
+      }
+      override stop(): void {}
+    }
+    const published: unknown[] = []
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const installed = installLarkHost({
+      deps: {
+        userDataPath: '/unused',
+        getBots: () => [],
+        seam: () => null,
+        host: () => ({})
+      },
+      onInstance: (service) => published.push(service),
+      isEnabled: () => true,
+      retryDelaysMs: [15, 30],
+      loadService: async () => ({ LarkHostService: TransientFailService })
+    })
+
+    // Do NOT call ensureStarted() again — verify the automatic retry timer recovers on its own.
+    await vi.waitFor(
+      () => {
+        expect(starts).toBe(2)
+        expect(published.at(-1)).toBeInstanceOf(TransientFailService)
+      },
+      { timeout: 2_000 }
+    )
+    installed.stop()
+  })
+
+  it('cancels pending startup retry timer when stopped (P1 #12)', async () => {
+    let starts = 0
+    let markFirstFail!: () => void
+    const firstFailed = new Promise<void>((resolve) => {
+      markFirstFail = resolve
+    })
+    const { LarkHostService } = await import('./lark-host-service')
+    class AlwaysFailService extends LarkHostService {
+      override async start(): Promise<void> {
+        starts += 1
+        if (starts === 1) {
+          queueMicrotask(markFirstFail)
+        }
+        throw new Error('store down')
+      }
+      override stop(): void {}
+    }
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers()
+    try {
+      const installed = installLarkHost({
+        deps: {
+          userDataPath: '/unused',
+          getBots: () => [],
+          seam: () => null,
+          host: () => ({})
+        },
+        onInstance: () => {},
+        isEnabled: () => true,
+        retryDelaysMs: [40, 40],
+        loadService: async () => ({ LarkHostService: AlwaysFailService })
+      })
+      await firstFailed
+      // Advance slightly (below 40ms retry delay) to ensure the retry timer is armed, then stop.
+      await vi.advanceTimersByTimeAsync(5)
+      expect(starts).toBe(1)
+      installed.stop()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(starts).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not publish a stale instance if toggled OFF->ON mid-start (P1 #12)', async () => {
+    let enabled = true
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    let startCount = 0
+    const stoppedInstances: number[] = []
+    const { LarkHostService } = await import('./lark-host-service')
+    class ToggleService extends LarkHostService {
+      readonly id = ++startCount
+      override async start(): Promise<void> {
+        if (this.id === 1) {
+          await firstGate
+        }
+      }
+      override stop(): void {
+        stoppedInstances.push(this.id)
+      }
+    }
+    const published: (InstanceType<typeof LarkHostService> | null)[] = []
+    const installed = installLarkHost({
+      deps: {
+        userDataPath: '/unused',
+        getBots: () => [],
+        seam: () => null,
+        host: () => ({})
+      },
+      onInstance: (service) => published.push(service),
+      isEnabled: () => enabled,
+      loadService: async () => ({ LarkHostService: ToggleService })
+    })
+    await vi.waitFor(() => expect(startCount).toBe(1))
+    // Disable before first start finishes -> first instance must be stopped and unpublished.
+    enabled = false
+    releaseFirst()
+    await vi.waitFor(() => expect(stoppedInstances).toContain(1))
+    expect(published.at(-1)).toBeNull()
+    installed.stop()
+  })
 })

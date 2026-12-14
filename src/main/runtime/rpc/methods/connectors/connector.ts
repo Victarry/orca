@@ -33,6 +33,7 @@ import { botSessionAgent } from '../../../../bots/bot-preamble'
 import { botBackgroundCompletionStartsTurn } from '../../../../bots/bot-background-completion-wakeup'
 import { getStructuredAgentSessionHost } from '../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { requireStructuredHost } from '../../../../bots/bot-chat-session'
+import { verifyMatchedSessionCaller } from '../../../../lark/lark-cli-caller'
 import { replyToLarkTurn, resolveActiveLarkReplyContext } from '../../../../lark/lark-bot-reply'
 
 export function requireSeam(
@@ -59,7 +60,17 @@ export const CONNECTOR_METHODS = [
       const target = requireSeam(context.runtime).replyTarget(paneKey)
       const larkContext = await resolveActiveLarkReplyContext(context.runtime, sessionId, target)
       if (larkContext) {
-        return replyToLarkTurn(context.runtime, larkContext, { replyId, text, sessionId })
+        const verifiedSessionId = verifyMatchedSessionCaller(context, sessionId)
+        if (!verifiedSessionId) {
+          throw new Error(
+            'Cannot reply on a Feishu / Lark turn for an unverified or different session.'
+          )
+        }
+        return replyToLarkTurn(context.runtime, larkContext, {
+          replyId,
+          text,
+          sessionId: verifiedSessionId
+        })
       }
       if (!target) {
         throw new Error('not_a_cloud_conversation')

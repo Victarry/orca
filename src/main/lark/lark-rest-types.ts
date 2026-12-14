@@ -1,5 +1,6 @@
-// Shared response and probe types for LarkRestClient.
+// Shared response types and record parsers for LarkRestClient.
 import type { LarkGroupMsgStatus } from '../../shared/connector-bot-lark-contract'
+import { asLarkRecord, asLarkString, type LarkRawRecord } from './lark-http-errors'
 
 export type LarkBotInfo = { openId: string; appName: string; activateStatus: number }
 
@@ -11,6 +12,13 @@ export type LarkMessageResult = {
 }
 
 export type LarkChatSummary = { chatId: string; name: string; avatar?: string }
+
+export type LarkChatInfo = {
+  chatId: string
+  chatMode?: string
+  ownerId?: string
+  name?: string
+}
 
 export type LarkChatMember = { openId: string; name: string }
 
@@ -33,4 +41,50 @@ export type LarkAccessProbeResult = {
   botName?: string
   groupMsgStatus: LarkGroupMsgStatus
   errorCode?: number | null
+}
+
+export type LarkPageResult<T> = { items: T[]; hasMore: boolean; pageToken?: string }
+
+export function parseLarkMessageResult(data: LarkRawRecord | null): LarkMessageResult {
+  return {
+    messageId: asLarkString(data?.message_id) ?? '',
+    threadId: asLarkString(data?.thread_id),
+    rootId: asLarkString(data?.root_id),
+    chatId: asLarkString(data?.chat_id)
+  }
+}
+
+export function parseLarkListedMessage(rec: LarkRawRecord | null): LarkListedMessage | null {
+  const messageId = asLarkString(rec?.message_id)
+  if (!rec || !messageId) {
+    return null
+  }
+  const sender = asLarkRecord(rec.sender)
+  return {
+    messageId,
+    rootId: asLarkString(rec.root_id),
+    parentId: asLarkString(rec.parent_id),
+    threadId: asLarkString(rec.thread_id),
+    chatId: asLarkString(rec.chat_id),
+    msgType: asLarkString(rec.msg_type) ?? 'text',
+    createTime: asLarkString(rec.create_time),
+    senderId: asLarkString(sender?.id),
+    senderType: asLarkString(sender?.sender_type),
+    bodyContent: asLarkString(asLarkRecord(rec.body)?.content)
+  }
+}
+
+export function mapLarkPageItems<T>(
+  data: LarkRawRecord | null,
+  mapItem: (rec: LarkRawRecord) => T | null
+): LarkPageResult<T> {
+  const items: T[] = []
+  for (const raw of Array.isArray(data?.items) ? data.items : []) {
+    const rec = asLarkRecord(raw)
+    const mapped = rec ? mapItem(rec) : null
+    if (mapped) {
+      items.push(mapped)
+    }
+  }
+  return { items, hasMore: data?.has_more === true, pageToken: asLarkString(data?.page_token) }
 }
