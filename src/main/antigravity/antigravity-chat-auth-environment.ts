@@ -5,6 +5,8 @@ import {
 import { assertAntigravityChatAuthPublished } from './antigravity-chat-auth-publication'
 import { agentPlatformEnvironment } from './antigravity-agent-platform-project'
 import { readAntigravityChatApiKey } from './antigravity-chat-api-key-store'
+import { antigravityUserHome } from './antigravity-chat-user-skills'
+import { isRecodeAntigravityHost } from './antigravity-external-store'
 import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
 
 /** Credentials Orca supplies for the chat's account type, over what the launch environment has. */
@@ -12,6 +14,9 @@ export async function antigravityChatAuthEnvironment(
   auth: AntigravityChatAuthConfig,
   env: Readonly<Record<string, string>>
 ): Promise<Record<string, string>> {
+  if (await isRecodeAntigravityHost({ homeDir: antigravityUserHome(env) })) {
+    return {}
+  }
   if (auth.method === 'gemini-api-key') {
     // A key pasted in Settings wins over GEMINI_API_KEY.
     const saved = await readAntigravityChatApiKey()

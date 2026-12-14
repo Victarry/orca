@@ -181,6 +181,13 @@ export function acpListingDependsOnRelease(discovery: AcpModelDiscovery): boolea
 }
 
 /** How the installed release lists; null when only its chats can. */
+export function assertAcpModelDiscoveryAvailable(discovery: AcpModelDiscovery): AcpModelDiscovery {
+  if (discovery.kind === 'unavailable') {
+    throw new Error(discovery.reason)
+  }
+  return discovery
+}
+
 export function acpModelListingForRelease(
   discovery: AcpModelDiscovery,
   version: string | null

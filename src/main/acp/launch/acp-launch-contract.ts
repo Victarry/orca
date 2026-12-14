@@ -24,6 +24,8 @@ import type {
 import type { AgentSessionAccountHome } from '../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import type * as discoveryPolicy from '../discovery/acp-model-discovery-policy'
 import type { AcpStructuredLaunch } from './acp-structured-launch-resolution'
+import type { AcpHostSpecResolutionInput } from './acp-launch-invocation'
+export type { AcpHostSpecResolutionInput }
 import type * as acpProtocol from '../generated/acp-protocol.generated'
 import type { AcpConversationBackend } from './acp-conversation-backend-contract'
 
@@ -224,6 +226,12 @@ export type AcpLaunchSpec = {
   compactionInstructions?: true
   /** Rejects copy arguments that route the CLI away from the copy's store. */
   assertCopyLaunchArgs?: (args: readonly string[], prefixArgs?: readonly string[]) => void
+  /** Explicit refusal message when conversation copy/fork is disabled for this host storage mode. */
+  copyUnsupportedReason?: string
+  /** Optional host-level specialization resolved before auth overrides, account prep, or slots. */
+  resolveHostSpec?(
+    input: AcpHostSpecResolutionInput
+  ): Promise<AcpLaunchSpec | undefined> | AcpLaunchSpec | undefined
   /** How the agent names each turn its reopen replays, when a reopened chat catches up on the
    *  turns made outside it; absent, the replay is only dropped. */
   historyCatchUp?: AcpHistoryTurnIdentity
@@ -396,6 +404,7 @@ export type AcpTextTaskHome = {
   /** Read before anything is written to the home; false runs no task, as when the agent could
    *  ask for a login or would sign in differently than the chat. */
   admits(launch: {
+    command?: string
     env: Readonly<Record<string, string>>
     envToDelete: readonly string[]
     antigravityChatAuth?: AntigravityChatAuthConfig

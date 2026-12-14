@@ -2,9 +2,12 @@
 
 import type { BigIntStats } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { waitForPromiseWithSignal } from '../../shared/concurrency/abort-signal-reason'
-import { isLegacyAgentSessionAccountHome } from '../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
+import {
+  isLegacyAgentSessionAccountHome,
+  type LegacyAgentSessionAccountHome
+} from '../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import { ANTIGRAVITY_ACP_HOME } from '../../shared/agent-session/lifecycle/provider-handles/antigravity-session-origin'
 import {
   antigravityConversationIdFromTranscriptPath,
@@ -13,6 +16,8 @@ import {
 } from '../ai-vault/scanners/antigravity/session-scanner-antigravity-paths'
 import type { StructuredAgentSessionGoneRun } from '../native-chat/agent-session-wire/host/structured-agent-session-conversation-open'
 import { isAntigravityAgyOrcaAccountHome } from './antigravity-agy-orca-home'
+import { isRecodeAntigravityHost } from './antigravity-external-store'
+import { isAntigravityHostAccountHome } from './antigravity-host-acp'
 import { getProfileUserDataPath } from '../orca-profiles/profile-storage-paths'
 import {
   antigravitySessionSlotDir,
@@ -184,28 +189,54 @@ export async function findAntigravityTranscriptSource(
     }
   }
   const userDataPath = getProfileUserDataPath()
-  if (record.sessionId) {
+  const homes = [record.launchedAccount?.accountHome, record.accountHome].filter(
+    (home): home is LegacyAgentSessionAccountHome =>
+      Boolean(home && isLegacyAgentSessionAccountHome(home) && home.path.trim())
+  )
+  const hostHome = homes.find(isAntigravityHostAccountHome) ?? homes[0]
+  const recodeManaged = hostHome
+    ? await isRecodeAntigravityHost({ homeDir: dirname(hostHome.path.trim()) })
+    : false
+  const addSlots = () => {
+    if (!record.sessionId) {
+      return
+    }
     addLogsDir(antigravitySessionSlotDir(userDataPath, record.sessionId))
+    for (const home of homes) {
+      addLogsDir(
+        resolveAntigravitySessionSlot(userDataPath, record.sessionId, home.path.trim()).slotDir
+      )
+    }
   }
-  const addHome = (home: StructuredAgentSessionGoneRun['record']['accountHome'] | undefined) => {
-    if (!home || !isLegacyAgentSessionAccountHome(home)) {
-      return
+  const addCanonicals = () => {
+    for (const home of homes) {
+      const trimmed = home.path.trim()
+      const primary = isAntigravityAgyOrcaAccountHome(home) ? ANTIGRAVITY_ACP_HOME : AGY_CLI_HOME
+      const fallback = primary === ANTIGRAVITY_ACP_HOME ? AGY_CLI_HOME : ANTIGRAVITY_ACP_HOME
+      for (const appDataDir of [primary, fallback]) {
+        addLogsDir(join(trimmed, appDataDir))
+      }
     }
-    const trimmed = home.path.trim()
-    if (!trimmed) {
-      return
-    }
+  }
+  if (recodeManaged) {
+    addCanonicals()
+    addSlots()
+  } else {
     if (record.sessionId) {
-      addLogsDir(resolveAntigravitySessionSlot(userDataPath, record.sessionId, trimmed).slotDir)
+      addLogsDir(antigravitySessionSlotDir(userDataPath, record.sessionId))
     }
-    const primary = isAntigravityAgyOrcaAccountHome(home) ? ANTIGRAVITY_ACP_HOME : AGY_CLI_HOME
-    const fallback = primary === ANTIGRAVITY_ACP_HOME ? AGY_CLI_HOME : ANTIGRAVITY_ACP_HOME
-    for (const appDataDir of [primary, fallback]) {
-      addLogsDir(join(trimmed, appDataDir))
+    for (const home of homes) {
+      const trimmed = home.path.trim()
+      if (record.sessionId) {
+        addLogsDir(resolveAntigravitySessionSlot(userDataPath, record.sessionId, trimmed).slotDir)
+      }
+      const primary = isAntigravityAgyOrcaAccountHome(home) ? ANTIGRAVITY_ACP_HOME : AGY_CLI_HOME
+      const fallback = primary === ANTIGRAVITY_ACP_HOME ? AGY_CLI_HOME : ANTIGRAVITY_ACP_HOME
+      for (const appDataDir of [primary, fallback]) {
+        addLogsDir(join(trimmed, appDataDir))
+      }
     }
   }
-  addHome(record.launchedAccount?.accountHome)
-  addHome(record.accountHome)
 
   // Prefer full transcripts across all candidate dirs; keep probing past an oversized full candidate
   // before falling back, and never let a compact source override an oversized full transcript.

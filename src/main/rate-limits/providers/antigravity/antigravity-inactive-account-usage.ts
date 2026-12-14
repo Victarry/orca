@@ -3,7 +3,12 @@ import { chmod, lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/p
 import { join } from 'node:path'
 import { localAccountRuntimeTargetKey } from '../../../../shared/agent-accounts/local-account-runtime'
 import { getAppEnvironment } from '../../../../shared/app-lifecycle/app-environment'
+import { hasReachedAppVersion } from '../../../../shared/app-lifecycle/identity/app-version'
 import type { ProviderRateLimits } from '../../../../shared/agent-usage/rate-limits/rate-limit-types'
+import {
+  isRecodeAntigravityHost,
+  readAntigravityStoreOwnerEnv
+} from '../../../antigravity/antigravity-external-store'
 import { parseAntigravityNativeCredential } from '../../../antigravity/native-credential-codec'
 import {
   ANTIGRAVITY_PROBE_ENV,
@@ -157,6 +162,43 @@ async function readRefreshedTokenFile(tokenPath: string, original: string): Prom
   }
 }
 
+export function isRecodeAntigravityRunner(
+  runner: Pick<HostAntigravityRunner, 'program' | 'homePath' | 'platform'>,
+  options?: { skipUnresolvedProgram?: boolean }
+): Promise<boolean> {
+  const explicit = readAntigravityStoreOwnerEnv()
+  if (explicit !== null) {
+    return Promise.resolve(explicit === 'recode')
+  }
+  if (options?.skipUnresolvedProgram && !runner.program) {
+    return Promise.resolve(false)
+  }
+  return isRecodeAntigravityHost({
+    executablePath: runner.program,
+    homeDir: runner.homePath,
+    platform: runner.platform
+  })
+}
+
+export async function isSupportedInactiveAntigravityRunner(
+  runner: HostAntigravityRunner | null,
+  isCancelled: () => boolean
+): Promise<boolean> {
+  if (
+    !runner ||
+    isCancelled() ||
+    (await isRecodeAntigravityRunner(runner, { skipUnresolvedProgram: true }))
+  ) {
+    return false
+  }
+  const version = await runner.verifyVersion()
+  return Boolean(
+    version?.supported &&
+    hasReachedAppVersion(version.version, ANTIGRAVITY_MIN_INACTIVE_USAGE_VERSION) &&
+    !isCancelled()
+  )
+}
+
 export async function fetchInactiveAntigravityAccountUsage(
   account: { id: string; credentials: string },
   runner: HostAntigravityRunner,
@@ -167,6 +209,9 @@ export async function fetchInactiveAntigravityAccountUsage(
   } = {}
 ): Promise<InactiveAntigravityReadResult> {
   if (runner.platform === 'win32' || options.signal?.aborted) {
+    return { kind: 'skipped' }
+  }
+  if (await isRecodeAntigravityRunner(runner)) {
     return { kind: 'skipped' }
   }
   const runtimeKey = localAccountRuntimeTargetKey({ runtime: 'host', wslDistro: null })

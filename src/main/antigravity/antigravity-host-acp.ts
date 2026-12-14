@@ -184,6 +184,7 @@ export async function checkAntigravityHostAcp(
       PROBE_TIMEOUT_MS,
       {
         stateDirectory,
+        homePath,
         sourceHome: sessions ? join(homePath, AGY_HOME_FOLDER) : undefined,
         includeUserGatewayConfig
       },

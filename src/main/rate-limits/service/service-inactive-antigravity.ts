@@ -1,5 +1,4 @@
 import { localAccountRuntimeTargetKey } from '../../../shared/agent-accounts/local-account-runtime'
-import { hasReachedAppVersion } from '../../../shared/app-lifecycle/identity/app-version'
 import { delayUnlessAborted } from '../../../shared/concurrency/abort-aware-delay'
 import type {
   AntigravityAccountUsage,
@@ -10,9 +9,9 @@ import { AGY_HOST_SELECTION } from '../../antigravity/agy-account-selection'
 import type { InactiveAntigravityUsageRecordInput } from '../../antigravity/native-account-inactive-usage'
 import type { AntigravityAccountUsageRecorder } from '../providers/antigravity/antigravity-account-usage'
 import {
-  ANTIGRAVITY_MIN_INACTIVE_USAGE_VERSION,
   fetchInactiveAntigravityAccountUsage,
   isEligibleInactiveAntigravityCredential,
+  isSupportedInactiveAntigravityRunner,
   sweepStaleInactiveAntigravityHomes,
   toInactiveAntigravityRecordInput
 } from '../providers/antigravity/antigravity-inactive-account-usage'
@@ -83,13 +82,7 @@ export async function prepareInactiveRunner(
     networkProxySettings: host.networkProxySettings(),
     signal
   })
-  const version = runner && !isCancelled() ? await runner.verifyVersion() : null
-  return runner &&
-    version?.supported &&
-    hasReachedAppVersion(version.version, ANTIGRAVITY_MIN_INACTIVE_USAGE_VERSION) &&
-    !isCancelled()
-    ? runner
-    : null
+  return (await isSupportedInactiveAntigravityRunner(runner, isCancelled)) ? runner : null
 }
 
 export function probeInactiveAccount(

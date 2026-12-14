@@ -1,7 +1,10 @@
+import { isAbsolute } from 'node:path'
 import { credentialFileExists } from '../credentials/credential-file-io'
 import { recognizeAgentProcessFromCommandLine } from '../../shared/agent-status/process/agent-process-recognition'
 import type { AntigravityTerminalAccountNotice } from '../../shared/agent-session/lifecycle/agent-session-resume'
 import { envSelectsAgyAdcAuth, envValue } from './antigravity-chat-credential'
+import { antigravityUserHome } from './antigravity-chat-user-skills'
+import { isRecodeAntigravityHost } from './antigravity-external-store'
 import { getAntigravityAccountService, getAntigravityAccountVaultPath } from './native-account-host'
 import { AntigravityLaunchRestoreError } from './native-account-login-view'
 import { AGY_HOST_SELECTION, type AgyPreparedLogin } from './agy-account-selection'
@@ -91,7 +94,14 @@ export async function prepareAntigravityAccountForLaunch(args: {
   }
   // Any host terminal may run agy later, typed in its shell: a switch reads who its login is.
   // agy with AGY_ADC_AUTH uses gcloud credentials and ignores the host Google login.
-  if (agent !== 'antigravity' || envSelectsAgyAdcAuth(env)) {
+  if (
+    agent !== 'antigravity' ||
+    envSelectsAgyAdcAuth(env) ||
+    (await isRecodeAntigravityHost({
+      executablePath: args.command && isAbsolute(args.command) ? args.command : undefined,
+      homeDir: antigravityUserHome(env)
+    }))
+  ) {
     notePane()
     return undefined
   }
@@ -165,8 +175,12 @@ export async function restoreSelectedAntigravityAccount(
   if (!options?.authorityVerified) {
     const launchEnv = mergeLaunchEnv({ env, envIsComplete: options?.envIsComplete, envToDelete })
     // Decided first: whether saved accounts name this launch's login at all.
-    // agy with AGY_ADC_AUTH uses gcloud credentials and ignores the host Google login.
-    if (envSelectsAgyAdcAuth(launchEnv) || (await agyLaunchIsForeign(launchEnv, { envToDelete }))) {
+    // agy with AGY_ADC_AUTH or Recode external storage ignores the host Google login.
+    if (
+      envSelectsAgyAdcAuth(launchEnv) ||
+      (await isRecodeAntigravityHost({ homeDir: antigravityUserHome(launchEnv) })) ||
+      (await agyLaunchIsForeign(launchEnv, { envToDelete }))
+    ) {
       return { foreign: true }
     }
   }
@@ -223,7 +237,13 @@ export async function prepareAntigravityAccountForTerminalLaunch(args: {
   if (agent !== 'antigravity') {
     return undefined
   }
-  if (envSelectsAgyAdcAuth(launchEnv)) {
+  if (
+    envSelectsAgyAdcAuth(launchEnv) ||
+    (await isRecodeAntigravityHost({
+      executablePath: args.command && isAbsolute(args.command) ? args.command : undefined,
+      homeDir: antigravityUserHome(launchEnv)
+    }))
+  ) {
     return { foreign: true }
   }
   // Skip waiting on foreign-authority probes and vault selection when no saved vault exists.

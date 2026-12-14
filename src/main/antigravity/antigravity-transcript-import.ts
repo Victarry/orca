@@ -11,6 +11,8 @@ import {
 } from '../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import { isTranscriptFile } from '../native-chat/transcript-discovery/transcript-file-presence'
 import { getProfileUserDataPath } from '../orca-profiles/profile-storage-paths'
+import { antigravityUserHome } from './antigravity-chat-user-skills'
+import { isRecodeAntigravityHost } from './antigravity-external-store'
 import { agyUsesApiKey, isAntigravityHostAccountHome } from './antigravity-host-acp'
 import {
   antigravitySessionSlotDir,
@@ -61,9 +63,10 @@ export const ANTIGRAVITY_TRANSCRIPT_IMPORT: StructuredAgentTranscriptImport = {
   accountHomeCandidates: async (input) => {
     const homes = await directories.accountHomeCandidates(input)
     const usable = await Promise.all(
-      homes.map(
-        async (home) => !(await agyUsesApiKey(dirname(agentSessionAccountHomePath(home) ?? '')))
-      )
+      homes.map(async (home) => {
+        const homeDir = dirname(agentSessionAccountHomePath(home) ?? '')
+        return (await isRecodeAntigravityHost({ homeDir })) || !(await agyUsesApiKey(homeDir))
+      })
     )
     const candidates = homes.filter((_, index) => usable[index])
     if (homes.length > 0 && candidates.length === 0) {
@@ -104,14 +107,23 @@ export async function findAntigravitySessionTranscript(input: {
   })
   const dataDir = input.dataDirectory ?? getProfileUserDataPath()
   const geminiDir = agentSessionAccountHomePath(input.accountHome)
+  const homeDir =
+    geminiDir && isAntigravityHostAccountHome(input.accountHome)
+      ? dirname(geminiDir)
+      : antigravityUserHome(input.launchEnv)
+  const recodeManaged = await isRecodeAntigravityHost({ homeDir })
+  const slotStores = [
+    antigravitySessionSlotDir(dataDir, input.sessionId),
+    ...(geminiDir
+      ? [resolveAntigravitySessionSlot(dataDir, input.sessionId, geminiDir).slotDir]
+      : [])
+  ]
   const stores = [
-    ...new Set([
-      antigravitySessionSlotDir(dataDir, input.sessionId),
-      ...(geminiDir
-        ? [resolveAntigravitySessionSlot(dataDir, input.sessionId, geminiDir).slotDir]
-        : []),
-      ...(canonicalStore ? [canonicalStore] : [])
-    ])
+    ...new Set(
+      recodeManaged
+        ? [...(canonicalStore ? [canonicalStore] : []), ...slotStores]
+        : [...slotStores, ...(canonicalStore ? [canonicalStore] : [])]
+    )
   ]
   for (const store of stores) {
     const found = await ANTIGRAVITY_TRANSCRIPT_IMPORT.findTranscript({

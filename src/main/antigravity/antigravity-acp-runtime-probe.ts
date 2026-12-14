@@ -1,6 +1,9 @@
 // Initialize agy from a disposable folder, to ask what it can serve without starting a chat.
 
+import { dirname, isAbsolute } from 'node:path'
 import { agyDiscoveryFolder, agyDiscoveryHomeArgs } from './agy-discovery-home'
+import { antigravityUserHome } from './antigravity-chat-user-skills'
+import { isRecodeAntigravityHost, stripAntigravityDirFlags } from './antigravity-external-store'
 import {
   createAcpAgentConnection,
   type AcpAgentConnection
@@ -29,6 +32,7 @@ type InitializeOutcome = {
 
 type ProbeHome = {
   stateDirectory: string
+  homePath?: string
   sourceHome?: string
   includeUserGatewayConfig?: boolean
 }
@@ -49,12 +53,22 @@ async function initializeFromDisposableFolder(
   let connection: AcpAgentConnection | undefined
   const outcome: InitializeOutcome = { initialized: null, failed: false, failure: null }
   try {
-    const args = [
-      ...launch.args,
-      ...(await agyDiscoveryHomeArgs(folder.path, home.sourceHome, {
-        includeUserGatewayConfig: home.includeUserGatewayConfig
-      }))
-    ]
+    const homeDir =
+      home.homePath ??
+      (home.sourceHome ? dirname(home.sourceHome) : antigravityUserHome(launch.env))
+    const recodeManaged = await isRecodeAntigravityHost({
+      executablePath: isAbsolute(launch.command) ? launch.command : undefined,
+      homeDir
+    })
+    // In Recode mode, never pass --gemini-dir/--app-data-dir; folder.path is only a disposable cwd.
+    const args = recodeManaged
+      ? stripAntigravityDirFlags(launch.args)
+      : [
+          ...launch.args,
+          ...(await agyDiscoveryHomeArgs(folder.path, home.sourceHome, {
+            includeUserGatewayConfig: home.includeUserGatewayConfig
+          }))
+        ]
     outcome.initialized = await runAgentModelCatalogSession(
       () => {
         connection = createAcpAgentConnection(

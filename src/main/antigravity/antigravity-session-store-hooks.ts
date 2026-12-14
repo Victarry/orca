@@ -9,10 +9,17 @@ import {
 } from '../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import type { AntigravityChatAuthConfig } from '../../shared/agent-accounts/antigravity/antigravity-chat-auth-config'
 import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
+import { AgentConversationCopyError } from '../native-chat/conversation-adoption/agent-conversation-copy-error'
 import { antigravityOrcaHomeFolder } from './antigravity-agy-orca-home'
 import { savedChatAuthOverridesAgyHost, savedChatAuthUsesAgyLogin } from './antigravity-chat-route'
 import { antigravityUserHome } from './antigravity-chat-user-skills'
 import { isSafeAntigravityConversationId } from './antigravity-brain-paths'
+import {
+  isRecodeAntigravityHost,
+  RECODE_COPY_UNSUPPORTED_MESSAGE,
+  RECODE_SLOT_ONLY_CONVERSATION_MESSAGE
+} from './antigravity-external-store'
+import { isSlotOnlyAntigravityConversation } from './antigravity-recode-launch-spec'
 import { stageAntigravitySessionMigration } from './antigravity-session-migration'
 import {
   antigravityCanonicalAppDataDir,
@@ -203,6 +210,20 @@ export const ANTIGRAVITY_SESSION_STORE_HOOKS: Pick<
     assertCurrent
   }) => {
     const ctx = resolveAgyStoreContext(accountHome, env, antigravityChatAuth)
+    if (await isRecodeAntigravityHost({ homeDir: ctx.userHome })) {
+      if (
+        resumeNativeId &&
+        (await isSlotOnlyAntigravityConversation({
+          dataDirectory,
+          sessionId,
+          homeDir: ctx.userHome,
+          resumeNativeId
+        }))
+      ) {
+        throw new Error(RECODE_SLOT_ONLY_CONVERSATION_MESSAGE)
+      }
+      return undefined
+    }
     const { appDataArg } = resolveAntigravitySessionSlot(dataDirectory, sessionId, ctx.geminiDir)
     const { commitMigration, discardMigration } = await prepareAntigravitySessionStore({
       ...ctx,
@@ -217,9 +238,14 @@ export const ANTIGRAVITY_SESSION_STORE_HOOKS: Pick<
       discardMigration
     }
   },
-  prepareCopyStore: ({ accountHome, env, antigravityChatAuth, ...rest }) =>
-    prepareAntigravityCopySlot({
-      ...resolveAgyStoreContext(accountHome, env, antigravityChatAuth),
+  prepareCopyStore: async ({ accountHome, env, antigravityChatAuth, ...rest }) => {
+    const ctx = resolveAgyStoreContext(accountHome, env, antigravityChatAuth)
+    if (await isRecodeAntigravityHost({ homeDir: ctx.userHome })) {
+      throw new AgentConversationCopyError(RECODE_COPY_UNSUPPORTED_MESSAGE)
+    }
+    return prepareAntigravityCopySlot({
+      ...ctx,
       ...rest
     })
+  }
 }

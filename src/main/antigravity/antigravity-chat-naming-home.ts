@@ -2,6 +2,7 @@
 // so its session lands in no history anyone reads; Orca removes the home once agy exits.
 
 import { stat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import type { AcpLaunchSpec, AcpTextTaskHome } from '../acp/launch/acp-launch-contract'
 import {
   requireLegacyAgentSessionAccountHome,
@@ -22,6 +23,7 @@ import {
   scrubAgyOrcaHomeEnvironment
 } from './antigravity-agy-orca-home-environment'
 import { antigravityUserHome } from './antigravity-chat-user-skills'
+import { isRecodeAntigravityHost, readAntigravityStoreOwnerEnv } from './antigravity-external-store'
 import { antigravityCanonicalAppDataDir } from './antigravity-session-store'
 
 /** A naming run for a chat on agy's own home or one Orca owns, signed in as that chat is. */
@@ -30,6 +32,9 @@ export function antigravityChatNamingHome(
   chatHome: AgentSessionAccountHome,
   folder: string
 ): AcpTextTaskHome | null {
+  if (readAntigravityStoreOwnerEnv() === 'recode') {
+    return null
+  }
   const onAgyHome = isAntigravityHostAccountHome(chatHome)
   if (!onAgyHome && !antigravityOrcaHomeFolder(chatHome)) {
     return null
@@ -44,6 +49,7 @@ export function antigravityChatNamingHome(
     spec: {
       ...orcaHomeSpec,
       scrubEnvironment: scrubAgyOrcaHomeEnvironment,
+      resolveHostSpec: undefined,
       prepareSessionStore: undefined,
       prepareCopyStore: undefined,
       account: antigravityAgyNamingAccount(folder, chatAppDataDir),
@@ -65,6 +71,14 @@ export async function admitsAntigravityNaming(
   launch: Parameters<AcpTextTaskHome['admits']>[0]
 ): Promise<boolean> {
   const user = antigravityUserHome(launch.env)
+  if (
+    await isRecodeAntigravityHost({
+      executablePath: launch.command && isAbsolute(launch.command) ? launch.command : undefined,
+      homeDir: user
+    })
+  ) {
+    return false
+  }
   const { method } = resolveAntigravityChatAuthConfig(launch.antigravityChatAuth)
   // Personal chats follow agy's own settings/gateway on both homes; naming runs must not fall back to Google.
   if (

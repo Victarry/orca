@@ -1,7 +1,7 @@
 // Every Antigravity chat runs `agy acp`: on agy's own home and login for a Google account, or on a
 // home Orca owns (`--gemini-dir`) for any other method, and for chats Orca's retired server started.
 
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
 import {
   antigravityAgyOrcaHomeRevision,
@@ -73,6 +73,8 @@ import {
 import { resolveAntigravityProcessCwd } from './antigravity-process-cwd'
 import { readAntigravityOwnHttpMcpServers } from './antigravity-own-mcp-servers'
 import { ANTIGRAVITY_SESSION_STORE_HOOKS } from './antigravity-session-store-hooks'
+import { isRecodeAntigravityHost } from './antigravity-external-store'
+import { createAntigravityRecodeHostSpecResolver } from './antigravity-recode-launch-spec'
 
 // Chats and terminals share agy's conversation store when a chat runs the host's `agy acp`. A bare
 // `-c` is not refused: managed chats live elsewhere, so it would block agy for every Chat user.
@@ -236,6 +238,16 @@ const ANTIGRAVITY_AGY_LAUNCH_SPEC = {
   keepsEverySession: true
 } satisfies AcpLaunchSpec
 
+const resolveAgyHostSpec = createAntigravityRecodeHostSpecResolver(
+  ANTIGRAVITY_AGY_LAUNCH_SPEC,
+  scrubAgyHostEnvironment
+)
+
+const ANTIGRAVITY_HOST_LAUNCH_SPEC = {
+  ...ANTIGRAVITY_AGY_LAUNCH_SPEC,
+  resolveHostSpec: resolveAgyHostSpec
+} satisfies AcpLaunchSpec
+
 // agy on a home Orca owns: the saved method's settings.json and credential, apart from agy's own
 // settings. agy's Google login still serves it (shared keyring, or a copy of its login file).
 const ANTIGRAVITY_AGY_ORCA_HOME_LAUNCH_SPEC: AcpLaunchSpec = {
@@ -272,7 +284,7 @@ function agyOrcaHomeSpec(home: AgentSessionAccountHome): AcpLaunchSpec | null {
   if (!folder) {
     return null
   }
-  return {
+  const spec: AcpLaunchSpec = {
     ...ANTIGRAVITY_AGY_ORCA_HOME_LAUNCH_SPEC,
     modelDiscovery: agySessionModelDiscovery(requireLegacyAgentSessionAccountHome(home).path),
     account:
@@ -281,14 +293,15 @@ function agyOrcaHomeSpec(home: AgentSessionAccountHome): AcpLaunchSpec | null {
         : antigravityLegacyOrcaAccount,
     args: (options) => [...ANTIGRAVITY_AGY_LAUNCH_SPEC.args(options), ...agyOrcaHomeArgs(home)]
   }
+  return { ...spec, resolveHostSpec: resolveAgyHostSpec }
 }
 
 export const ANTIGRAVITY_LAUNCH_SPEC = {
-  ...ANTIGRAVITY_AGY_LAUNCH_SPEC,
+  ...ANTIGRAVITY_HOST_LAUNCH_SPEC,
   textTaskHome: (chatHome, folder) =>
     antigravityChatNamingHome(ANTIGRAVITY_AGY_ORCA_HOME_LAUNCH_SPEC, chatHome, folder),
   hostBackend: {
-    spec: ANTIGRAVITY_AGY_LAUNCH_SPEC,
+    spec: ANTIGRAVITY_HOST_LAUNCH_SPEC,
     pins: (home) => isAntigravityHostAccountHome(home) || antigravityOrcaHomeFolder(home) !== null,
     ownLogin: isAntigravityHostAccountHome,
     followsSelectionBeforeFirstTurn: true,
@@ -296,7 +309,10 @@ export const ANTIGRAVITY_LAUNCH_SPEC = {
     otherSpecs: [ANTIGRAVITY_AGY_ORCA_HOME_LAUNCH_SPEC],
     // The saved method alone picks the home, so nothing here waits on agy.
     select: async (input) =>
-      antigravityChatRunsOnAgyHome(input.settings.antigravityChatAuth)
+      (await isRecodeAntigravityHost({
+        executablePath: isAbsolute(input.command) ? input.command : undefined,
+        homeDir: input.homePath
+      })) || antigravityChatRunsOnAgyHome(input.settings.antigravityChatAuth)
         ? antigravityHostAccountHome(input.homePath)
         : antigravityAgyOrcaAccountHome(input.stateDirectory),
     // A key coming or going decides whether key chats and their listings run.

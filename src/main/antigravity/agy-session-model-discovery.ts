@@ -7,6 +7,10 @@ import {
 import { agyDiscoveryFolder, agyDiscoveryHomeArgs } from './agy-discovery-home'
 import { antigravityUserHome } from './antigravity-chat-user-skills'
 import { savedChatAuthIsPersonal, savedChatAuthOverridesAgyHost } from './antigravity-chat-route'
+import {
+  isRecodeAntigravityHost,
+  RECODE_MODEL_DISCOVERY_UNSUPPORTED_MESSAGE
+} from './antigravity-external-store'
 
 const AGY_DIR_OPTIONS = [
   '--gemini-dir',
@@ -28,6 +32,10 @@ export function agySessionModelDiscovery(pinnedHome?: string): AcpSessionModelDi
     listsOnDemand: true,
     createSessionFolder: agyDiscoveryFolder,
     argsInSessionFolder: async (folder, args, env, options) => {
+      const userHome = antigravityUserHome(env)
+      if (await isRecodeAntigravityHost({ homeDir: userHome })) {
+        throw new Error(RECODE_MODEL_DISCOVERY_UNSUPPORTED_MESSAGE)
+      }
       const kept = removeAgentArgOption('antigravity', args, AGY_DIR_OPTIONS, undefined, 'required')
       const includeUserGatewayConfig =
         options?.antigravityChatAuth === undefined
@@ -37,7 +45,7 @@ export function agySessionModelDiscovery(pinnedHome?: string): AcpSessionModelDi
             : !savedChatAuthOverridesAgyHost(options.antigravityChatAuth)
       const homeArgs = await agyDiscoveryHomeArgs(
         folder,
-        pinnedHome ?? join(antigravityUserHome(env), '.gemini'),
+        pinnedHome ?? join(userHome, '.gemini'),
         includeUserGatewayConfig === undefined ? undefined : { includeUserGatewayConfig }
       )
       kept.splice(agentArgTerminatorIndex('antigravity', kept), 0, ...homeArgs)

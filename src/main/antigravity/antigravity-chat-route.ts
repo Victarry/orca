@@ -19,6 +19,7 @@ import {
   agyHomeCanAuthWithoutGoogleLogin
 } from './agy-non-google-auth'
 import { antigravityChatSignIn } from './antigravity-chat-account'
+import { isRecodeAntigravityHost } from './antigravity-external-store'
 import { agentModelCatalogStore } from '../native-chat/agent-model-catalog/agent-model-catalog-store'
 
 export type AntigravityAgySignIn = 'signedIn' | 'signedOut' | 'unknown' | 'notInstalled'
@@ -276,6 +277,13 @@ async function readAgySignIn(input: AcpHostBackendInput): Promise<AntigravityAgy
   const childEnv = resolveProviderChildEnv(input, process.env)
   const homePath = antigravityUserHome(childEnv)
   const probe = { ...input, homePath }
+  if (await isRecodeAntigravityHost({ executablePath: input.command, homeDir: homePath })) {
+    const answer = await checkAntigravityHostAcp(probe, {
+      sessions: true,
+      start: input.startsProgram
+    })
+    return answer === 'ready' ? 'signedIn' : answer === 'signedOut' ? 'signedOut' : 'unknown'
+  }
   const presence = await agyCredentialPresence(homePath, { env: childEnv })
   const personal = savedChatAuthIsPersonal(input.settings.antigravityChatAuth)
   const canAuthWithoutGoogle =

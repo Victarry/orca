@@ -1,15 +1,63 @@
 // What a chat's or probe's launch runs, and what resolving it reads.
-import type {
-  StructuredAgentCommand,
-  StructuredAgentCommandSettings,
-  StructuredAgentResolutionOperation
+import {
+  assertStructuredAgentResolutionCurrent,
+  type StructuredAgentCommand,
+  type StructuredAgentCommandSettings,
+  type StructuredAgentResolutionOperation
 } from '../../native-chat/agent-launch/structured-agent-command-resolution'
 import type { AntigravityChatAuthConfig } from '../../../shared/agent-accounts/antigravity/antigravity-chat-auth-config'
 import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
 import type { StructuredAgentLaunchBasis } from '../../runtime/agent-session/launch/structured-agent-launch-composition'
 import { withoutCallerIdentity } from '../../runtime/agent-session/environment/structured-session-child-env'
+import type { AgentSessionAccountHome } from '../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
+import { acpLaunchSpecForAccount } from './acp-launch-command'
 import type { AcpKeptLaunch, AcpLaunchSpec } from './acp-launch-contract'
 import type { AcpStructuredLaunchPartDeps } from './acp-structured-launch-resolution'
+
+export type AcpHostSpecResolutionInput = {
+  accountHome: AgentSessionAccountHome
+  /** Host base environment before per-session/project launch overlays. */
+  env: Readonly<Record<string, string>>
+  homePath?: string
+  dataDirectory: string
+  chat?: string
+  resumeNativeId?: string
+  commandSettings?: AcpLaunchSettings
+  resolveCommand?: AcpStructuredLaunchPartDeps['resolveCommand']
+}
+
+export async function resolveAcpHostSpec(
+  agentSpec: AcpLaunchSpec,
+  accountHome: AgentSessionAccountHome,
+  env: Readonly<Record<string, string>>,
+  deps: Pick<
+    AcpLaunchInvocationDeps,
+    | 'operation'
+    | 'chat'
+    | 'resumeNativeId'
+    | 'homePath'
+    | 'dataDirectory'
+    | 'resolveCommand'
+    | 'resolveCommandSettings'
+  >
+): Promise<AcpLaunchSpec> {
+  const spec = acpLaunchSpecForAccount(agentSpec, accountHome)
+  if (!spec.resolveHostSpec) {
+    return spec
+  }
+  const resolved = await spec.resolveHostSpec({
+    accountHome,
+    env,
+    homePath: deps.homePath,
+    dataDirectory: deps.dataDirectory,
+    chat: deps.chat,
+    resumeNativeId: deps.resumeNativeId,
+    commandSettings: deps.resolveCommandSettings?.(),
+    resolveCommand: deps.resolveCommand
+  })
+  assertStructuredAgentResolutionCurrent(deps.operation)
+  return resolved ?? spec
+}
 
 export type AcpLaunchSettings = StructuredAgentCommandSettings &
   Partial<Pick<GlobalSettings, 'antigravityChatAuth'>>
@@ -27,6 +75,8 @@ export type AcpLaunchInvocationDeps = {
   resolveWorkingDirectory?: () => Promise<string> | string
   /** The chat launching: one whose agent the terminal host kept reattaches without its program. */
   chat?: string
+  /** Optional provider conversation ID being resumed, for read-only storage compatibility checks. */
+  resumeNativeId?: string
 } & Pick<
   AcpStructuredLaunchPartDeps,
   'resolveCommand' | 'homePath' | 'inheritedEnv' | 'dataDirectory'

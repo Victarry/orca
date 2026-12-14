@@ -27,7 +27,7 @@ import type { resolveCliCommand } from '../../../shared/shell/command-resolution
 import type { AgentCliVersionReader } from '../../agent-launch/preflight/agent-cli-version-probe'
 import type { StructuredAgentLaunchPartResolver } from '../../runtime/agent-session/launch/structured-agent-launch-composition'
 import type * as contract from './acp-launch-contract'
-import { acpLaunchSpecForAccount, resolveAcpLaunchCommand } from './acp-launch-command'
+import { resolveAcpLaunchCommand } from './acp-launch-command'
 import { keptRunningProviderRelayPid } from '../../provider-relay/app-provider-relays'
 import { homeBeforeFirstTurn } from './acp-launch-home-before-first-turn'
 import type { SavedProviderTurnReads } from '../../native-chat/agent-session-journal/journal-provider-turn-saved'
@@ -116,6 +116,7 @@ export type {
   AcpLaunchSettings
 } from './acp-launch-invocation'
 import {
+  resolveAcpHostSpec,
   resolveAcpLaunchUserOverrides,
   type AcpLaunchInvocation,
   type AcpLaunchInvocationDeps
@@ -140,10 +141,10 @@ async function readAcpLaunchInvocation(
   accountHome: AgentSessionAccountHome,
   deps: AcpLaunchInvocationDeps
 ): Promise<AcpLaunchInvocation> {
-  const baseSpec = acpLaunchSpecForAccount(agentSpec, accountHome)
   assertStructuredAgentResolutionCurrent(deps.operation)
   const base = await deps.resolveEnvironment()
   assertStructuredAgentResolutionCurrent(deps.operation)
+  const baseSpec = await resolveAcpHostSpec(agentSpec, accountHome, base, deps)
   const env: Record<string, string> = baseSpec.account.environment(
     accountHome,
     overlayEnvironmentVariables(base, deps.resolveLaunchEnv?.(baseSpec.agent), process.platform)
@@ -189,10 +190,12 @@ export function acpStructuredLaunchPart(
 ): StructuredAgentLaunchPartResolver<AcpStructuredLaunch> {
   return withAcpToolFreeFolder(deps, async (basis, identity) => {
     const { record } = basis
+    const head = agentSessionProviderHandleChainHead(record.providerHandleChain)
     const movedHome = await homeBeforeFirstTurn(agentSpec, record, basis, deps.dataDirectory)
     const accountHome = movedHome ?? record.accountHome
     const invocation = await resolveAcpLaunchInvocation(agentSpec, accountHome, {
       chat: identity.sessionId,
+      ...(head?.handle.nativeId ? { resumeNativeId: head.handle.nativeId } : {}),
       resolveEnvironment: basis.baseEnvironment,
       resolveLaunchEnv: () => basis.launchEnv(),
       resolveCommandSettings: basis.commandSettings,
@@ -269,7 +272,6 @@ export function acpStructuredLaunchPart(
       mcp,
       { cwd, env: launched.env, envToDelete: launched.envToDelete, inherited }
     )
-    const head = agentSessionProviderHandleChainHead(record.providerHandleChain)
     // A load restores the conversation's own model, and a stale role there would stop the agent
     // before it opens; resumed chats apply their model through the session instead.
     const model = spec.launchesWithModel && !head ? record.options?.model : undefined
