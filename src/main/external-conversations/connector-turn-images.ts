@@ -4,6 +4,7 @@ import { cloudConversation } from '../../shared/connectors/connector-cloud-contr
 import { postConnectorAction } from '../connector-cloud/connector-actions'
 import type { ConnectorTransport } from '../connector-cloud/connector-machine'
 import { getAgentSessionAttachmentStore } from '../native-chat/agent-session-attachments/agent-session-attachment-store-registry'
+import { larkAskerImages } from '../lark/lark-asker-images'
 import { telegramAskerImages } from '../telegram/telegram-asker-images'
 import {
   askerImagesBySource,
@@ -26,6 +27,7 @@ export function connectorTurnImages(sources: {
 }): AskerImages {
   return askerImagesBySource({
     telegram: telegramAskerImages({ store: storeAskerImage }),
+    lark: larkAskerImages(),
     other: connectorAskerImages({
       read: async ({ botId, ref, fileId, conversation }, imageSignal) => {
         const cloud = sources.cloud()

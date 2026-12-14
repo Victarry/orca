@@ -7,6 +7,7 @@ import {
   asLarkString,
   LarkHttpTransport,
   type LarkApiErrorRecord,
+  type LarkBinaryRequestOptions,
   type LarkRawRecord,
   type LarkRestClientOptions
 } from './lark-http-transport'
@@ -16,9 +17,10 @@ export {
   isLarkAuthError,
   isLarkPermissionPendingError,
   isLarkTokenExpiredError,
-  LarkApiError
+  LarkApiError,
+  LarkAttachmentTooLargeError
 } from './lark-http-transport'
-export type { LarkApiErrorRecord, LarkRestClientOptions } from './lark-http-transport'
+export type { LarkApiErrorRecord, LarkBinaryRequestOptions, LarkRestClientOptions }
 
 export type LarkBotInfo = { openId: string; appName: string; activateStatus: number }
 export type LarkMessageResult = {
@@ -232,13 +234,12 @@ export class LarkRestClient {
     return { fileKey: asLarkString(asLarkRecord(res.data)?.file_key) ?? '' }
   }
 
-  downloadMessageResource(input: {
-    messageId: string
-    fileKey: string
-    type: 'image' | 'file'
-  }): Promise<{ bytes: Buffer; contentType?: string }> {
+  downloadMessageResource(
+    input: { messageId: string; fileKey: string; type: 'image' | 'file' } & LarkBinaryRequestOptions
+  ): Promise<{ bytes: Buffer; contentType?: string }> {
     return this.transport.authedBinary(
-      `/open-apis/im/v1/messages/${enc(input.messageId)}/resources/${enc(input.fileKey)}?type=${enc(input.type)}`
+      `/open-apis/im/v1/messages/${enc(input.messageId)}/resources/${enc(input.fileKey)}?type=${enc(input.type)}`,
+      input
     )
   }
 

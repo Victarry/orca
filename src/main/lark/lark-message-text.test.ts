@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractLarkMessageText } from './lark-message-text'
+import { extractLarkMessageText, parseLarkInboundMessage } from './lark-message-text'
 
 describe('extractLarkMessageText', () => {
   it.each([
@@ -88,5 +88,126 @@ describe('extractLarkMessageText post anchors', () => {
       { tag: 'img', image_key: 'img_v2_123', href: 'https://example.com/img' }
     ])
     expect(extractLarkMessageText('post', content, [])).toBe('look')
+  })
+})
+
+describe('parseLarkInboundMessage', () => {
+  it('extracts image, file, audio, and media attachments while keeping sticker unsupported', () => {
+    expect(
+      parseLarkInboundMessage('image', JSON.stringify({ image_key: 'img_v3_001' }), [])
+    ).toEqual({
+      text: '',
+      attachments: [{ kind: 'image', fileKey: 'img_v3_001', resourceType: 'image' }],
+      unsupportedOnly: false
+    })
+
+    expect(
+      parseLarkInboundMessage(
+        'file',
+        JSON.stringify({ file_key: 'file_v3_001', file_name: 'report.pdf' }),
+        []
+      )
+    ).toEqual({
+      text: '',
+      attachments: [
+        { kind: 'file', fileKey: 'file_v3_001', resourceType: 'file', fileName: 'report.pdf' }
+      ],
+      unsupportedOnly: false
+    })
+
+    expect(
+      parseLarkInboundMessage(
+        'audio',
+        JSON.stringify({ file_key: 'file_v3_audio', duration: 3200 }),
+        []
+      )
+    ).toEqual({
+      text: '',
+      attachments: [
+        { kind: 'audio', fileKey: 'file_v3_audio', resourceType: 'file', durationMs: 3200 }
+      ],
+      unsupportedOnly: false
+    })
+
+    expect(
+      parseLarkInboundMessage(
+        'media',
+        JSON.stringify({
+          file_key: 'file_v3_video',
+          image_key: 'img_v3_cover',
+          file_name: 'demo.mp4',
+          duration: 5000
+        }),
+        []
+      )
+    ).toEqual({
+      text: '',
+      attachments: [
+        {
+          kind: 'media',
+          fileKey: 'file_v3_video',
+          resourceType: 'file',
+          fileName: 'demo.mp4',
+          durationMs: 5000,
+          coverImageKey: 'img_v3_cover'
+        }
+      ],
+      unsupportedOnly: false
+    })
+
+    expect(
+      parseLarkInboundMessage('sticker', JSON.stringify({ file_key: 'sticker_1' }), [])
+    ).toEqual({
+      text: '',
+      attachments: [],
+      unsupportedOnly: true
+    })
+  })
+
+  it('extracts text and embedded img/media in order from both flat and localized post payloads', () => {
+    const localized = JSON.stringify({
+      zh_cn: {
+        title: '报错截图',
+        content: [
+          [
+            { tag: 'at', user_id: 'ou_bot', text: '@_user_1' },
+            { tag: 'text', text: ' 帮我看下这两张图' }
+          ],
+          [{ tag: 'img', image_key: 'img_v3_a' }],
+          [{ tag: 'media', file_key: 'file_v3_clip', image_key: 'img_v3_clip_cover' }],
+          [{ tag: 'img', image_key: 'img_v3_b' }]
+        ]
+      }
+    })
+    const parsed = parseLarkInboundMessage(
+      'post',
+      localized,
+      [{ key: '@_user_1', openId: 'ou_bot', name: 'Scout' }],
+      'ou_bot'
+    )
+    expect(parsed).toEqual({
+      text: '报错截图\n 帮我看下这两张图',
+      attachments: [
+        { kind: 'image', fileKey: 'img_v3_a', resourceType: 'image' },
+        {
+          kind: 'media',
+          fileKey: 'file_v3_clip',
+          resourceType: 'file',
+          coverImageKey: 'img_v3_clip_cover'
+        },
+        { kind: 'image', fileKey: 'img_v3_b', resourceType: 'image' }
+      ],
+      unsupportedOnly: false
+    })
+
+    const flat = JSON.stringify({
+      title: 'Specs',
+      content: [[{ tag: 'text', text: 'See figure' }], [{ tag: 'img', image_key: 'img_v3_flat' }]]
+    })
+    expect(parseLarkInboundMessage('post', flat, [])).toEqual({
+      text: 'Specs\nSee figure',
+      attachments: [{ kind: 'image', fileKey: 'img_v3_flat', resourceType: 'image' }],
+      unsupportedOnly: false
+    })
   })
 })

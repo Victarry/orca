@@ -5,7 +5,7 @@ import type {
 } from '../../shared/connectors/connector-cloud-contract'
 import { buildPromptCard, buildStatusCard, prepareAnswerDelivery } from './lark-cards'
 import { LarkApiError } from './lark-http-transport'
-import { larkConversationExternalId } from './lark-message-text'
+import { larkConversationExternalId, larkMessageRef } from './lark-message-text'
 import type { LarkRestClient } from './lark-rest-client'
 import type { LarkPendingPrompt, LarkRoutedMessage } from './lark-router'
 
@@ -25,12 +25,16 @@ export type ActiveLarkTurnUi = LarkDeliveryTarget & {
   startedAt: number
 }
 
-export function buildConnectorAsker(routed: LarkRoutedMessage): ConnectorAsker {
+export function buildConnectorAsker(
+  routed: LarkRoutedMessage,
+  text: string = routed.text
+): ConnectorAsker {
   return {
     userId: routed.event.senderOpenId,
     ...(routed.senderName ? { name: routed.senderName } : {}),
     role: routed.role,
-    text: routed.text,
+    text,
+    messageRef: larkMessageRef(routed.app.appId, routed.event.chatId, routed.event.messageId),
     place: { kind: routed.isGroup ? 'channel' : 'direct_message', id: routed.event.chatId },
     context: routed.teammateContext.map((line) => ({
       kind: 'no_access' as const,
@@ -39,6 +43,23 @@ export function buildConnectorAsker(routed: LarkRoutedMessage): ConnectorAsker {
       text: line.text
     }))
   }
+}
+
+export function enqueueTurnSlot(
+  turns: Map<string, ActiveLarkTurnUi[]>,
+  client: LarkRestClient,
+  externalId: string,
+  turn: ActiveLarkTurnUi
+): void {
+  const queue = turns.get(externalId) ?? []
+  for (const prev of queue) {
+    if (prev.statusMessageId && prev.statusMessageId !== turn.statusMessageId) {
+      void client.deleteMessage(prev.statusMessageId).catch(() => undefined)
+      prev.statusMessageId = undefined
+    }
+  }
+  queue.push(turn)
+  turns.set(externalId, queue)
 }
 
 export async function releaseTurnSlot(

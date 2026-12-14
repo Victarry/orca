@@ -10,6 +10,7 @@ import {
   buildConnectorAsker,
   deliverLarkAnswer,
   deliverLarkMessage,
+  enqueueTurnSlot,
   notifyLarkDispatchFailed,
   openLarkGroupThread,
   postLarkPromptCard,
@@ -18,6 +19,7 @@ import {
   type ActiveLarkTurnUi
 } from './lark-bridge-delivery'
 import { buildResolvedPromptCard, buildStatusCard } from './lark-cards'
+import { prepareOrNotifyLarkInbound, type LarkAttachmentStoreFn } from './lark-inbound-attachments'
 import { larkConversationExternalId, parseLarkConversationExternalId } from './lark-message-text'
 import { LarkReplyDrainer, larkReplyAccount } from './lark-reply-drainer'
 import type { LarkRestClient } from './lark-rest-client'
@@ -37,6 +39,7 @@ export type LarkBridgeDeps = {
   getBotNameForApp: (appId: string) => string
   getRouter: () => LarkRouter
   replyJournal?: () => ConnectorReplyJournal | null
+  storeFile?: LarkAttachmentStoreFn
   now?: () => number
   patchThrottleMs?: number
   outboxRetryBaseMs?: number
@@ -120,6 +123,15 @@ export class LarkBridge {
     if (!seam || !client) {
       return
     }
+    const host = this.deps.host()
+    const inboundText = await prepareOrNotifyLarkInbound(client, routed, {
+      storeFile: this.deps.storeFile,
+      ensureHostChat: () => host.chat?.ensure(),
+      now: this.now
+    })
+    if (inboundText === null) {
+      return
+    }
     this.startWatching()
     void client.addReaction(routed.event.messageId, 'EYES').catch(() => undefined)
 
@@ -170,27 +182,18 @@ export class LarkBridge {
       )?.messageId
     }
     // Recall earlier live status cards while keeping per-turn slots in FIFO order so turn 1 ending preserves turn 2.
-    const queue = this.turns.get(externalId) ?? []
-    for (const prev of queue) {
-      if (prev.statusMessageId && prev.statusMessageId !== turn.statusMessageId) {
-        void client.deleteMessage(prev.statusMessageId).catch(() => undefined)
-        prev.statusMessageId = undefined
-      }
-    }
-    queue.push(turn)
-    this.turns.set(externalId, queue)
+    enqueueTurnSlot(this.turns, client, externalId, turn)
 
-    const asker = buildConnectorAsker(routed)
+    const asker = buildConnectorAsker(routed, inboundText)
     const reply = { account: larkReplyAccount(routed.app.appId) }
     const key = { source: 'lark' as const, externalId }
-    const host = this.deps.host()
     const sendPromise = seam.linkedChat(key, routed.bot.id)
-      ? seam.send(host, key, routed.event.messageId, { text: routed.text, asker, reply })
+      ? seam.send(host, key, routed.event.messageId, { text: inboundText, asker, reply })
       : seam
           .start(host, key, routed.event.messageId, {
             agent: routed.bot.agent,
             target: { kind: routed.isGroup ? 'bot' : 'bot-chat', botId: routed.bot.id },
-            prompt: routed.text,
+            prompt: inboundText,
             asker,
             reply
           })

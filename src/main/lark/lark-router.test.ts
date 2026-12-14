@@ -119,23 +119,23 @@ describe('LarkRouter', () => {
     expect(notices[0]).toMatchObject({ appId: APP_B, sender: 'ou_member_sam' })
   })
 
-  it('tells authorized DM senders that attachment-only messages are unreadable without dispatching a turn', async () => {
+  it('tells authorized DM senders that unsupported sticker messages are unreadable and routes supported attachments', async () => {
     const { router, routed, notices } = setup([makeApp({ appId: APP_A })])
-    const imageDm = (messageId: string, senderOpenId: string) => ({
+    const stickerDm = (messageId: string, senderOpenId: string) => ({
       appId: APP_A,
       messageId,
       chatId: `oc_dm_${senderOpenId}`,
       chatType: 'p2p',
-      msgType: 'image',
-      content: JSON.stringify({ image_key: 'img_v2_fixture' }),
+      msgType: 'sticker',
+      content: JSON.stringify({ file_key: 'file_v2_sticker' }),
       senderOpenId,
       senderType: 'user',
       mentions: []
     })
 
-    await router.handleMessage(imageDm('om_img_1', 'ou_member_sam'))
-    await router.handleMessage(imageDm('om_img_2', 'ou_member_sam'))
-    await router.handleMessage(imageDm('om_img_3', 'ou_stranger'))
+    await router.handleMessage(stickerDm('om_stk_1', 'ou_member_sam'))
+    await router.handleMessage(stickerDm('om_stk_2', 'ou_member_sam'))
+    await router.handleMessage(stickerDm('om_stk_3', 'ou_stranger'))
 
     expect(routed).toHaveLength(0)
     expect(notices).toEqual([
@@ -149,6 +149,22 @@ describe('LarkRouter', () => {
         sender: 'ou_stranger',
         text: 'Only the owner or invited people can ask Scout.'
       }
+    ])
+
+    await router.handleMessage({
+      appId: APP_A,
+      messageId: 'om_img_1',
+      chatId: 'oc_dm_ou_member_sam',
+      chatType: 'p2p',
+      msgType: 'image',
+      content: JSON.stringify({ image_key: 'img_v3_fixture' }),
+      senderOpenId: 'ou_member_sam',
+      senderType: 'user',
+      mentions: []
+    })
+    expect(routed).toHaveLength(1)
+    expect(routed[0]?.attachments).toEqual([
+      { kind: 'image', fileKey: 'img_v3_fixture', resourceType: 'image' }
     ])
   })
 

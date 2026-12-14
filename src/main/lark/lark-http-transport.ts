@@ -1,5 +1,12 @@
 // Authenticated fetch transport for Feishu/Lark Open APIs: token cache, 429 backoff, and error ring.
 import { larkEndpoints, type LarkRegion } from '../../shared/connector-bot-lark-contract'
+import {
+  LarkAttachmentTooLargeError,
+  readLarkBinaryResponse,
+  type LarkBinaryRequestOptions
+} from './lark-binary-stream'
+
+export { LarkAttachmentTooLargeError, type LarkBinaryRequestOptions }
 
 const DEFAULT_TIMEOUT_MS = 15_000
 const DEFAULT_MAX_RATE_LIMIT_RETRIES = 3
@@ -182,19 +189,32 @@ export class LarkHttpTransport {
     })
   }
 
-  authedBinary(path: string): Promise<{ bytes: Buffer; contentType?: string }> {
+  authedBinary(
+    path: string,
+    options?: LarkBinaryRequestOptions
+  ): Promise<{ bytes: Buffer; contentType?: string }> {
     return this.executeWithAuthRetry(async (token) => {
       const init = { method: 'GET', headers: { Authorization: `Bearer ${token}` } }
-      return this.request(path, init, async (response) => {
-        if (!response.ok) {
-          const parsed = tryParseRecord(await response.text())
-          throw this.recordError(path, response.status, parsed, parseResetSeconds(response.headers))
-        }
-        return {
-          bytes: Buffer.from(await response.arrayBuffer()),
-          contentType: response.headers.get('content-type') ?? undefined
-        }
-      })
+      return this.request(
+        path,
+        init,
+        async (response) => {
+          if (!response.ok) {
+            const parsed = tryParseRecord(await response.text())
+            throw this.recordError(
+              path,
+              response.status,
+              parsed,
+              parseResetSeconds(response.headers)
+            )
+          }
+          return {
+            bytes: await readLarkBinaryResponse(response, options?.maxBytes),
+            contentType: response.headers.get('content-type') ?? undefined
+          }
+        },
+        options
+      )
     })
   }
 
@@ -277,14 +297,18 @@ export class LarkHttpTransport {
   private async request<T>(
     path: string,
     init: RequestInit,
-    read: (response: Response) => Promise<T>
+    read: (response: Response) => Promise<T>,
+    options?: { timeoutMs?: number; signal?: AbortSignal }
   ): Promise<T> {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+    const timer = setTimeout(() => controller.abort(), options?.timeoutMs ?? this.timeoutMs)
     timer.unref?.()
+    const signal = options?.signal
+      ? AbortSignal.any([controller.signal, options.signal])
+      : controller.signal
     try {
       const url = `${this.baseUrl}${path}`
-      return await read(await this.fetchImpl(url, { ...init, signal: controller.signal }))
+      return await read(await this.fetchImpl(url, { ...init, signal }))
     } finally {
       clearTimeout(timer)
     }

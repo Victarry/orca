@@ -2,7 +2,11 @@
 import { botMemberSource, type Bot } from '../../shared/bot-types'
 import type { LarkAppCredential } from './lark-credential-store'
 import { asLarkString } from './lark-http-transport'
-import { extractLarkMessageText, parseLarkConversationExternalId } from './lark-message-text'
+import {
+  parseLarkConversationExternalId,
+  parseLarkInboundMessage,
+  type LarkParsedInboundMessage
+} from './lark-message-text'
 import {
   DEFAULT_PAIRING_CODE_TTL_MS,
   LarkPairingCodeBook,
@@ -101,14 +105,23 @@ export class LarkRouter {
       return
     }
     this.deps.stateStore.recordSeenPerson(app.appId, event.senderOpenId, '', this.now())
-    const text = extractLarkMessageText(event.msgType, event.content, event.mentions, app.botOpenId)
+    const parsed = parseLarkInboundMessage(
+      event.msgType,
+      event.content,
+      event.mentions,
+      app.botOpenId
+    )
     const role = this.resolveSenderRole(app, bot, event.senderOpenId)
 
     if (event.chatType === 'p2p') {
-      if (text !== null && (await this.tryManualOwnerPairing(app, event, text))) {
+      if (
+        !parsed.unsupportedOnly &&
+        parsed.attachments.length === 0 &&
+        (await this.tryManualOwnerPairing(app, event, parsed.text))
+      ) {
         return
       }
-      await this.routeTopLevel(app, bot, event, text, role, false)
+      await this.routeTopLevel(app, bot, event, parsed, role, false)
       return
     }
     if (event.chatType !== 'group') {
@@ -125,16 +138,16 @@ export class LarkRouter {
       if (!mentionedBot) {
         return
       }
-      await this.routeTopLevel(app, bot, event, text, role, true)
+      await this.routeTopLevel(app, bot, event, parsed, role, true)
       return
     }
     const ctxKey = `${app.appId}:${thread.threadId}`
     if (!role) {
       if (mentionedBot) {
         await this.maybeSendUnauthorizedNotice(app, bot, event)
-      } else if (text) {
+      } else if (!parsed.unsupportedOnly && parsed.text) {
         const list = this.teammateContext.get(ctxKey) ?? []
-        list.push({ userId: event.senderOpenId, text })
+        list.push({ userId: event.senderOpenId, text: parsed.text })
         if (list.length > MAX_TEAMMATE_CONTEXT_LINES) {
           list.shift()
         }
@@ -142,7 +155,7 @@ export class LarkRouter {
       }
       return
     }
-    if (text === null) {
+    if (parsed.unsupportedOnly) {
       await this.maybeSendNotice(app, event, 'unsupported', UNSUPPORTED_MESSAGE_NOTICE)
       return
     }
@@ -153,7 +166,8 @@ export class LarkRouter {
         app,
         bot,
         event,
-        text,
+        text: parsed.text,
+        ...(parsed.attachments.length > 0 ? { attachments: parsed.attachments } : {}),
         role,
         isGroup: true,
         existingThreadId: thread.threadId,
@@ -241,20 +255,21 @@ export class LarkRouter {
     app: LarkAppCredential,
     bot: Bot,
     event: LarkInboundMessageEvent,
-    text: string | null,
+    parsed: LarkParsedInboundMessage,
     role: 'owner' | 'member' | null,
     isGroup: boolean
   ): Promise<void> {
     if (!role) {
       await this.maybeSendUnauthorizedNotice(app, bot, event)
-    } else if (text === null) {
+    } else if (parsed.unsupportedOnly) {
       await this.maybeSendNotice(app, event, 'unsupported', UNSUPPORTED_MESSAGE_NOTICE)
     } else {
       await this.deps.onAuthorizedMessage({
         app,
         bot,
         event,
-        text,
+        text: parsed.text,
+        ...(parsed.attachments.length > 0 ? { attachments: parsed.attachments } : {}),
         role,
         isGroup,
         teammateContext: []

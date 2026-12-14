@@ -1,6 +1,7 @@
 // Public types for the Feishu/Lark router.
 import type { Bot } from '../../shared/bot-types'
 import type { LarkAppCredential } from './lark-credential-store'
+import type { LarkInboundAttachmentSpec } from './lark-message-text'
 import type { LarkStateStore } from './lark-state-store'
 import type { LarkInboundMessageEvent } from './lark-ws-events'
 
@@ -11,6 +12,7 @@ export type LarkRoutedMessage = {
   bot: Bot
   event: LarkInboundMessageEvent
   text: string
+  attachments?: LarkInboundAttachmentSpec[]
   role: 'owner' | 'member'
   senderName?: string
   isGroup: boolean
