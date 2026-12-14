@@ -32,6 +32,7 @@ import { legacyPlaceOf } from '../../shared/connector-place-names'
 import { callerChat } from './automation-caller-chat'
 import { automationItemFlag, linkAutomationToItem } from './automation-item-link'
 import { BOT_CHAT_ID_PREFIX } from '../../shared/bots/bot-chat-row'
+import { parseLarkAutomationTarget } from '../../shared/automations/lark-results-target'
 import type { AutomationOnce } from '../../shared/automation-once'
 
 export { applyBotAgentSetupEdit, type BotAgentSetupEdit } from '../bots/bot-agent-setup-edit'
@@ -142,9 +143,19 @@ function parseResultsTo(raw: string | undefined): AutomationBotResultsTo | undef
   if (place && kind === 'plane') {
     return { planeIssue: place }
   }
+  if (place && kind === 'lark') {
+    const parsed = parseLarkAutomationTarget(place)
+    if (!parsed) {
+      throw new RuntimeClientError(
+        'invalid_argument',
+        '--results-to lark:<target> must be lark:owner, lark:<chatId>, lark:<appId>:owner or lark:<appId>:<chatId>'
+      )
+    }
+    return { lark: parsed.normalized }
+  }
   throw new RuntimeClientError(
     'invalid_argument',
-    '--results-to must be chat, thread, none, channel:<channel>, linear:<issue> or plane:<issue>'
+    '--results-to must be chat, thread, none, channel:<channel>, linear:<issue>, plane:<issue> or lark:<target>'
   )
 }
 

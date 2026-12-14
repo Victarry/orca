@@ -51,6 +51,11 @@ export function botTargetError(target: AutomationBotTarget): string | null {
         'automations.botTarget.planeIssueInvalid',
         'Enter the Plane issue to send results to, like VIC-301.'
       )
+    case 'lark':
+      return translate(
+        'automations.botTarget.larkTargetInvalid',
+        'Enter a Feishu / Lark target: owner, oc_..., or <appId>:owner.'
+      )
     case null:
       return null
   }

@@ -29,7 +29,8 @@ export const AutomationBotTarget = lazyZodSchema(() => {
       // An id or key, or a link or #name the host looks up; ref and label as the host saved them.
       z.object({ channel: requiredString('Missing channel'), ...ResultPlaceRef }),
       z.object({ linearIssue: requiredString('Missing Linear issue'), ...ResultPlaceRef }),
-      z.object({ planeIssue: requiredString('Missing Plane issue'), ...ResultPlaceRef })
+      z.object({ planeIssue: requiredString('Missing Plane issue'), ...ResultPlaceRef }),
+      z.object({ lark: requiredString('Missing Lark target'), ...ResultPlaceRef })
     ])
   })
 })

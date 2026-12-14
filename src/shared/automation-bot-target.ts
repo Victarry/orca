@@ -15,10 +15,11 @@ export type AutomationBotResultsTo =
   | ({ channel: string } & ResultPlace)
   | ({ linearIssue: string } & ResultPlace)
   | ({ planeIssue: string } & ResultPlace)
+  | ({ lark: string } & ResultPlace)
   | 'none'
   | 'thread'
 
-/** The channel, Linear issue, or Plane issue a result posts to, by its label where the host saved it as a ref. */
+/** The channel, Linear issue, Plane issue, or Lark target a result posts to, by its label where the host saved it as a ref. */
 export function botResultsPlace(resultsTo: Extract<AutomationBotResultsTo, object>): string {
   return (
     resultsTo.label ??
@@ -26,7 +27,9 @@ export function botResultsPlace(resultsTo: Extract<AutomationBotResultsTo, objec
       ? resultsTo.channel
       : 'planeIssue' in resultsTo
         ? resultsTo.planeIssue
-        : resultsTo.linearIssue)
+        : 'lark' in resultsTo
+          ? resultsTo.lark
+          : resultsTo.linearIssue)
   )
 }
 

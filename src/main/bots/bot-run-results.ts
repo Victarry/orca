@@ -39,6 +39,7 @@ import type { BotHomeOf } from '../../shared/bots/bot-home-of'
 import { automationHome } from './bot-conversation-acts-for'
 import { writeStructuredAgentSessionOrcaNote } from '../native-chat/agent-session-wire/structured-agent-session-orca-note'
 import { resultPlaceValue } from '../automations/bot-automation-place-refs'
+import { deliverAutomationToLark } from '../lark/lark-proactive-delivery'
 import { addPlaneIssueComment } from '../plane/plane-issue-mutations'
 import {
   botTurnStartFailureFlags,
@@ -84,6 +85,13 @@ export type BotRunDeliveryDependencies = BotOwnerNoticeDeps &
     postToPlane?(
       issueKeyOrUrl: string,
       body: string
+    ): Promise<{ ok: true } | { ok: false; error: string }>
+    /** Posts a run result directly to Feishu / Lark without Orca Cloud. */
+    postToLark?(
+      bot: Bot,
+      target: string,
+      body: string,
+      title?: string
     ): Promise<{ ok: true } | { ok: false; error: string }>
   }
 
@@ -220,6 +228,13 @@ export async function deliverBotRunResult(
     }
     return posted.ok ? completed : { ...completed, error: posted.error || COPY.postFailed }
   }
+  if ('lark' in resultsTo) {
+    const posted = (await deps.postToLark?.(bot, resultsTo.lark, text, automation.name)) ?? {
+      ok: false as const,
+      error: COPY.postFailed
+    }
+    return posted.ok ? completed : { ...completed, error: posted.error || COPY.postFailed }
+  }
   const postId = result.run.id
   // The ref where the host saved one; the id or key where it saved only that.
   const place = resultPlaceValue(resultsTo)
@@ -291,6 +306,8 @@ export function runtimeBotRunResults(runtime: OrcaRuntimeService): BotRunResults
           // The host delivers the run's own result: no request to verify.
           turnForOf: (sessionId) => botTurnFor(runtime, sessionId, 'host'),
           postToPlane: (issueKeyOrUrl, body) => addPlaneIssueComment(issueKeyOrUrl, body),
+          postToLark: (bot, target, body, title) =>
+            deliverAutomationToLark(runtime, bot, target, body, title),
           ...runtimeBotOwnerNotice(runtime)
         },
         result

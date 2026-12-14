@@ -8,6 +8,7 @@ import {
 import { withTriggerNames } from '../../shared/automation-trigger-filters'
 import { assertWorkflowRepoRef, needsWorkflows } from '../../shared/automation-github-triggers'
 import type { AutomationBotResultsTo } from '../../shared/automation-bot-target'
+import { parseLarkAutomationTarget } from '../../shared/automations/lark-results-target'
 import type {
   Automation,
   AutomationUpdateInput
@@ -206,12 +207,18 @@ export async function withPlaceRefs(
 }
 
 export const resultPlaceValue = (place: ResultPlace): string =>
-  'channel' in place ? place.channel : 'planeIssue' in place ? place.planeIssue : place.linearIssue
+  'channel' in place
+    ? place.channel
+    : 'planeIssue' in place
+      ? place.planeIssue
+      : 'lark' in place
+        ? place.lark
+        : place.linearIssue
 
 /**
  * The channel as a Slack place, the issue as a Linear subject, through the cloud. Local Plane
- * issues bypass Orca Cloud entirely. The field older clients read keeps the id or key they take;
- * new hosts post to `ref`.
+ * issues and Feishu/Lark targets bypass Orca Cloud entirely. The field older clients read keeps
+ * the id or key they take; new hosts post to `ref`.
  */
 export async function resolvedResultPlace(
   resolve: ConnectorRefResolver,
@@ -220,6 +227,9 @@ export async function resolvedResultPlace(
 ): Promise<ResultPlace> {
   if ('planeIssue' in place) {
     return { planeIssue: place.planeIssue.trim().toUpperCase() }
+  }
+  if ('lark' in place) {
+    return { lark: parseLarkAutomationTarget(place.lark)?.normalized ?? place.lark.trim() }
   }
   const channel = 'channel' in place
   const value = resultPlaceValue(place)
@@ -244,6 +254,15 @@ async function resultRef(
     }
     return { planeIssue: normalized }
   }
+  if ('lark' in next) {
+    const parsed = parseLarkAutomationTarget(next.lark)
+    if (!parsed) {
+      throw new Error(
+        'Results go to Feishu / Lark by owner, oc_<chatId>, <appId>:owner, or <appId>:oc_<chatId>.'
+      )
+    }
+    return { lark: parsed.normalized }
+  }
   const channel = 'channel' in next
   const value = resultPlaceValue(next)
   // An older client sends back only the id or key it shows, so the saved ref stays; a newer one, or
@@ -251,6 +270,7 @@ async function resultRef(
   if (
     typeof saved === 'object' &&
     !('planeIssue' in saved) &&
+    !('lark' in saved) &&
     'channel' in saved === channel &&
     resultPlaceValue(saved) === value
   ) {

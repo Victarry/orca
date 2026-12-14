@@ -13,6 +13,7 @@ import {
 } from '../automation-event-triggers'
 import { sameBotAgentSetup } from '../bots/bot-agent-setup'
 import { botResultsPlace } from '../automation-bot-target'
+import { isValidLarkAutomationTarget } from './lark-results-target'
 
 type PostedResultsTo = Extract<AutomationBotResultsTo, object>
 
@@ -25,16 +26,31 @@ export function withBotResultsPlace(resultsTo: PostedResultsTo, place: string): 
     ? { channel: place }
     : 'planeIssue' in resultsTo
       ? { planeIssue: place }
-      : { linearIssue: place }
+      : 'lark' in resultsTo
+        ? { lark: place }
+        : { linearIssue: place }
 }
 
-export type BotResultsToChoice = 'chat' | 'thread' | 'channel' | 'linear' | 'plane' | 'none'
+export type BotResultsToChoice =
+  | 'chat'
+  | 'thread'
+  | 'channel'
+  | 'linear'
+  | 'plane'
+  | 'lark'
+  | 'none'
 
 export function botResultsToChoice(resultsTo: AutomationBotResultsTo): BotResultsToChoice {
   if (typeof resultsTo !== 'object') {
     return resultsTo
   }
-  return 'channel' in resultsTo ? 'channel' : 'planeIssue' in resultsTo ? 'plane' : 'linear'
+  return 'channel' in resultsTo
+    ? 'channel'
+    : 'planeIssue' in resultsTo
+      ? 'plane'
+      : 'lark' in resultsTo
+        ? 'lark'
+        : 'linear'
 }
 
 export function botResultsToOf(choice: BotResultsToChoice): AutomationBotResultsTo {
@@ -45,6 +61,8 @@ export function botResultsToOf(choice: BotResultsToChoice): AutomationBotResults
       return { linearIssue: '' }
     case 'plane':
       return { planeIssue: '' }
+    case 'lark':
+      return { lark: '' }
     case 'chat':
     case 'thread':
     case 'none':
@@ -65,10 +83,10 @@ export function botEventsHaveThreads(
   )
 }
 
-/** The place a channel, Linear, or Plane result still needs before it can be saved, or null. */
+/** The place a channel, Linear, Plane, or Lark result still needs before it can be saved, or null. */
 export function missingBotResultsPlace(
   target: Pick<AutomationBotTarget, 'resultsTo'>
-): 'channel' | 'linear' | 'plane' | null {
+): 'channel' | 'linear' | 'plane' | 'lark' | null {
   const { resultsTo } = target
   if (typeof resultsTo !== 'object') {
     return null
@@ -79,6 +97,9 @@ export function missingBotResultsPlace(
   }
   if ('planeIssue' in resultsTo) {
     return resultsTo.planeIssue.trim() ? null : 'plane'
+  }
+  if ('lark' in resultsTo) {
+    return isValidLarkAutomationTarget(resultsTo.lark) ? null : 'lark'
   }
   return resultsTo.linearIssue.trim() ? null : 'linear'
 }
@@ -102,7 +123,9 @@ function resultsKey(target: AutomationBotTarget): string {
     ? `channel:${resultsTo.channel}`
     : 'planeIssue' in resultsTo
       ? `plane:${resultsTo.planeIssue}`
-      : `linear:${resultsTo.linearIssue}`
+      : 'lark' in resultsTo
+        ? `lark:${resultsTo.lark}`
+        : `linear:${resultsTo.linearIssue}`
 }
 
 /** Unchanged targets are left out of an edit. */

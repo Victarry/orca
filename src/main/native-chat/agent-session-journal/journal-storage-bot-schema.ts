@@ -156,7 +156,8 @@ export const storedAutomationSaved = {
         z.string(),
         z.object({ channel: z.string(), ...resultPlace }),
         z.object({ linearIssue: z.string(), ...resultPlace }),
-        z.object({ planeIssue: z.string(), ...resultPlace })
+        z.object({ planeIssue: z.string(), ...resultPlace }),
+        z.object({ lark: z.string(), ...resultPlace })
       ])
       .optional()
   ),

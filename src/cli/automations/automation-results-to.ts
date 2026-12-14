@@ -14,9 +14,19 @@ function channelName(place: ResultsPlace): string {
 }
 
 function placeText(place: ResultsPlace): string {
-  return 'channel' in place
-    ? `${channelName(place)} (a new top-level post)`
-    : `Linear issue ${botResultsPlace(place)} (a comment)`
+  if ('channel' in place) {
+    return `${channelName(place)} (a new top-level post)`
+  }
+  if ('planeIssue' in place) {
+    return `Plane issue ${botResultsPlace(place)} (a comment)`
+  }
+  if ('lark' in place) {
+    const target = botResultsPlace(place)
+    return target === 'owner' || target.endsWith(':owner')
+      ? `Feishu / Lark (${target} DM)`
+      : `Feishu / Lark (${target})`
+  }
+  return `Linear issue ${botResultsPlace(place)} (a comment)`
 }
 
 /** The Home Chat its "chat" runs and results use: a teammate's when Orca saved one for them. */

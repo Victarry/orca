@@ -71,7 +71,12 @@ export async function migrateBotAutomationPlaces(
       })
     )
     let resultsTo = bot.resultsTo
-    if (typeof resultsTo === 'object' && !resultsTo.ref) {
+    if (
+      typeof resultsTo === 'object' &&
+      !resultsTo.ref &&
+      !('planeIssue' in resultsTo) &&
+      !('lark' in resultsTo)
+    ) {
       const found = await resolvedResultPlace(resolve, bot.botId, resultsTo).catch(() => null)
       if (found) {
         resultsTo = found

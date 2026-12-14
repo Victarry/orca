@@ -25,7 +25,7 @@ import { botTargetChatTitle } from './automation-bot-runs-in-chat'
 
 type AutomationBotTargetFieldsProps = {
   target: AutomationBotTarget
-  bot: Pick<Bot, 'name' | 'slack' | 'linear'> | null
+  bot: Pick<Bot, 'name' | 'slack' | 'linear' | 'larkApps'> | null
   /** Only Slack, GitHub or Linear events start it, so each run has a thread to answer in. */
   hasEventThread: boolean
   /** This computer's Orca Cloud binds an event's run to its thread. */
@@ -48,6 +48,7 @@ export function AutomationBotTargetFields({
 }: AutomationBotTargetFieldsProps): React.JSX.Element {
   const t = useTranslate()
   const planeConnected = useAppStore((s) => s.planeStatus.connected)
+  const larkConnected = (bot?.larkApps?.length ?? 0) > 0
   const threadReady = threadReplies && hasEventThread && target.runsIn === 'new'
   const botName = bot?.name ?? ''
   const chatLabel = t('automations.botTarget.chat', "{{name}}'s Chat", { name: botName })
@@ -149,6 +150,14 @@ export function AutomationBotTargetFields({
                     'A Plane issue (connect Plane first)'
                   )}
             </SelectItem>
+            <SelectItem value="lark" disabled={!larkConnected && choice !== 'lark'}>
+              {larkConnected
+                ? t('automations.botTarget.resultsToLark', 'Feishu / Lark')
+                : t(
+                    'automations.botTarget.resultsToLarkNeedsLark',
+                    'Feishu / Lark (connect Feishu / Lark first)'
+                  )}
+            </SelectItem>
             <SelectItem value="none">
               {t('automations.botTarget.resultsToNone', 'Nowhere')}
             </SelectItem>
@@ -165,17 +174,24 @@ export function AutomationBotTargetFields({
                       'automations.botTarget.planeIssuePlaceholder',
                       'Issue key (e.g. VIC-301) or a Plane link'
                     )
-                  : t(
-                      'automations.botTarget.linearIssuePlaceholder',
-                      'Issue key (e.g. ENG-123) or a Linear link'
-                    )
+                  : choice === 'lark'
+                    ? t(
+                        'automations.botTarget.larkTargetPlaceholder',
+                        'owner or a chat ID (e.g. oc_...)'
+                      )
+                    : t(
+                        'automations.botTarget.linearIssuePlaceholder',
+                        'Issue key (e.g. ENG-123) or a Linear link'
+                      )
             }
             aria-label={
               choice === 'channel'
                 ? t('automations.botTarget.channelLabel', 'Channel')
                 : choice === 'plane'
                   ? t('automations.botTarget.planeIssueLabel', 'Plane issue')
-                  : t('automations.botTarget.linearIssueLabel', 'Linear issue')
+                  : choice === 'lark'
+                    ? t('automations.botTarget.larkTargetLabel', 'Feishu / Lark target')
+                    : t('automations.botTarget.linearIssueLabel', 'Linear issue')
             }
             onChange={(event) =>
               onChange({ ...target, resultsTo: withBotResultsPlace(posted, event.target.value) })

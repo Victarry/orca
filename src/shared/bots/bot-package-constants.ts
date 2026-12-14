@@ -8,6 +8,7 @@ export const BOT_PACKAGE_RESULTS = [
   'slack-channel',
   'linear-issue',
   'plane-issue',
+  'lark-chat',
   'none'
 ] as const
 export const BOT_PACKAGE_EVENT_RESULTS = [...BOT_PACKAGE_RESULTS, 'thread'] as const
@@ -38,5 +39,7 @@ export function botPackageResults(
     ? 'slack-channel'
     : 'planeIssue' in resultsTo
       ? 'plane-issue'
-      : 'linear-issue'
+      : 'lark' in resultsTo
+        ? 'lark-chat'
+        : 'linear-issue'
 }

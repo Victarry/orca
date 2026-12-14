@@ -29930,7 +29930,12 @@
       "resultsToPlaneNeedsPlane": "A Plane issue (connect Plane first)",
       "planeIssuePlaceholder": "Issue key (e.g. VIC-301) or a Plane link",
       "planeIssueLabel": "Plane issue",
-      "planeIssueInvalid": "Enter the Plane issue to send results to, like VIC-301."
+      "planeIssueInvalid": "Enter the Plane issue to send results to, like VIC-301.",
+      "resultsToLark": "Feishu / Lark",
+      "resultsToLarkNeedsLark": "Feishu / Lark (connect Feishu / Lark first)",
+      "larkTargetPlaceholder": "owner or a chat ID (e.g. oc_...)",
+      "larkTargetLabel": "Feishu / Lark target",
+      "larkTargetInvalid": "Enter a Feishu / Lark target: owner, oc_..., or <appId>:owner."
     },
     "botEvents": {
       "label": "Events",
