@@ -235,10 +235,9 @@ async function isGeminiDirInRecodeHarness(
     fsOps.realpath(geminiDir).catch(() => null),
     fsOps.realpath(harnessRoot).catch(() => null)
   ])
-  if (!realGemini || !realHarness) {
-    return false
-  }
-  return isPathWithinDirectory(realGemini, realHarness, platform)
+  return Boolean(
+    realGemini && realHarness && isPathWithinDirectory(realGemini, realHarness, platform)
+  )
 }
 
 async function isRecodeAgyExecutable(
@@ -271,6 +270,12 @@ async function isRecodeAgyExecutable(
   const content = await fsOps.readFile(executablePath, 'utf8').catch(() => null)
   return content !== null && isRecodeAgyWrapperScript(content)
 }
+
+export const isRecodeHarnessHome = (
+  homeDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): Promise<boolean> => isGeminiDirInRecodeHarness(homeDir, env, DEFAULT_FS, platform)
 
 /** Determines whether this host's Antigravity storage is owned by Orca (`standard`) or Recode. */
 export async function resolveAntigravityStoreOwner(

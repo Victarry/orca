@@ -28,9 +28,13 @@ import { antigravityUsesFileStoreAsync } from '../../../../antigravity/native-fi
 import { envSelectsAgyAdcAuth } from '../../../../antigravity/antigravity-chat-credential'
 import { AGY_HOST_SELECTION } from '../../../../antigravity/agy-account-selection'
 import {
-  isRecodeAntigravityHost,
-  readAntigravityStoreOwnerEnv
+  readAntigravityStoreOwnerEnv,
+  resolveAntigravityStoreOwner
 } from '../../../../antigravity/antigravity-external-store'
+import {
+  isConfiguredHostAntigravityRecodeManaged,
+  RECODE_ACCOUNT_UNVERIFIED_MESSAGE
+} from '../../../../antigravity/antigravity-host-store-owner'
 import {
   readPathEnv,
   RECODE_ACCOUNT_MANAGED_LABEL,
@@ -45,6 +49,15 @@ import {
 const CHAT_BACKEND_WAIT_MS = 1_500
 const LAUNCH_HOME_WAIT_MS = 1_000
 
+type MaybeStoreRuntime = Partial<Pick<OrcaRuntimeService, 'requireStore'>>
+export type HostAntigravityOwnership = 'recode' | 'standard' | 'unknown'
+
+function hasRequireStore(
+  runtime: MaybeStoreRuntime
+): runtime is Pick<OrcaRuntimeService, 'requireStore'> {
+  return typeof runtime.requireStore === 'function'
+}
+
 /** The agy new chats on this host would run, found where launches look; bare when absent. */
 async function hostAgyInput(runtime: Pick<OrcaRuntimeService, 'requireStore'>) {
   const settings = runtime.requireStore().getSettings()
@@ -55,46 +68,82 @@ async function hostAgyInput(runtime: Pick<OrcaRuntimeService, 'requireStore'>) {
   })
 }
 
-/** Whether the host's Antigravity login/storage is externally managed by Recode. */
-export async function isHostAntigravityRecodeManaged(
-  runtime: Partial<Pick<OrcaRuntimeService, 'requireStore'>>,
+/** Resolves host Antigravity ownership while preserving `runtime`'s `this` binding and distinguishing unverified lookups from `standard`. */
+export async function resolveHostAntigravityOwnership(
+  runtime: MaybeStoreRuntime,
   input?: Awaited<ReturnType<typeof hostAgyInput>>
-): Promise<boolean> {
+): Promise<HostAntigravityOwnership> {
   const explicit = readAntigravityStoreOwnerEnv()
   if (explicit !== null) {
-    return explicit === 'recode'
+    return explicit
   }
-  const storeRuntime = runtime.requireStore ? { requireStore: runtime.requireStore } : null
   const resolved =
     input !== undefined
       ? input
-      : storeRuntime
+      : hasRequireStore(runtime)
         ? await withTimeout(
-            hostAgyInput(storeRuntime).catch(() => null),
+            hostAgyInput(runtime).catch(() => null),
             CHAT_BACKEND_WAIT_MS,
             null
           )
         : null
   if (!resolved) {
-    return false
+    return 'unknown'
   }
-  return isRecodeAntigravityHost({
+  return resolveAntigravityStoreOwner({
     executablePath: isAbsolute(resolved.command) ? resolved.command : null,
     homeDir: resolved.homePath,
     searchPath: readPathEnv(resolved.env)
   })
 }
 
+/** Whether the host's Antigravity login/storage is confirmed to be externally managed by Recode. */
+export async function isHostAntigravityRecodeManaged(
+  runtime: MaybeStoreRuntime,
+  input?: Awaited<ReturnType<typeof hostAgyInput>>
+): Promise<boolean> {
+  return (await resolveHostAntigravityOwnership(runtime, input)) === 'recode'
+}
+
+/** Rejects host credential mutations when the service or configured launch target is Recode-managed or unverified. */
+export async function assertHostAntigravitySelectAllowed(
+  runtime: MaybeStoreRuntime,
+  service: { isManagedExternally: () => Promise<boolean> }
+): Promise<void> {
+  if ((await service.isManagedExternally()) || readAntigravityStoreOwnerEnv() === 'recode') {
+    throw new Error(RECODE_ACCOUNT_MANAGED_MESSAGE)
+  }
+  if (!hasRequireStore(runtime)) {
+    return
+  }
+  let settings: ReturnType<ReturnType<OrcaRuntimeService['requireStore']>['getSettings']>
+  try {
+    settings = runtime.requireStore().getSettings()
+  } catch {
+    throw new Error(RECODE_ACCOUNT_UNVERIFIED_MESSAGE)
+  }
+  if (
+    settings.agentDefaultEnv?.antigravity &&
+    (await isConfiguredHostAntigravityRecodeManaged({ settings }))
+  ) {
+    throw new Error(RECODE_ACCOUNT_MANAGED_MESSAGE)
+  }
+}
+
 export async function assertHostAntigravitySignInAllowed(
-  runtime: Partial<Pick<OrcaRuntimeService, 'requireStore'>>,
+  runtime: MaybeStoreRuntime,
   input?: Awaited<ReturnType<typeof hostAgyInput>>,
   service?: { isManagedExternally: () => Promise<boolean> }
 ): Promise<void> {
-  if (
-    (service && (await service.isManagedExternally())) ||
-    (await isHostAntigravityRecodeManaged(runtime, input))
-  ) {
+  if (service && (await service.isManagedExternally())) {
     throw new Error(RECODE_ACCOUNT_MANAGED_MESSAGE)
+  }
+  const ownership = await resolveHostAntigravityOwnership(runtime, input)
+  if (ownership === 'recode') {
+    throw new Error(RECODE_ACCOUNT_MANAGED_MESSAGE)
+  }
+  if (ownership === 'unknown') {
+    throw new Error(RECODE_ACCOUNT_UNVERIFIED_MESSAGE)
   }
 }
 
@@ -186,7 +235,10 @@ export async function withAntigravityChatBackend(
     null
   )
   const installed = input ? { agyInstalled: isAbsolute(input.command) } : {}
-  const recodeManaged = await isHostAntigravityRecodeManaged(runtime, input).catch(() => false)
+  const ownership = await resolveHostAntigravityOwnership(runtime, input).catch(
+    (): HostAntigravityOwnership => 'unknown'
+  )
+  const recodeManaged = ownership === 'recode' || state.externallyManagedBy === 'recode'
   // A cold agy check takes seconds; the rows don't wait for it, and a later refresh shows it.
   const [route, adc] = await Promise.all([
     withTimeout(
@@ -206,6 +258,8 @@ export async function withAntigravityChatBackend(
   const baseState: AntigravityAccountState = recodeManaged
     ? {
         ...state,
+        currentAccount: null,
+        activeAccountId: null,
         restoresSelectionAtLaunch: undefined,
         externallyManagedBy: 'recode',
         externallyManagedLabel: RECODE_ACCOUNT_MANAGED_LABEL,

@@ -10,6 +10,7 @@ import * as stateHelpers from './native-account-state'
 import * as launchRestoreHelper from './native-account-launch-restore'
 import type { AntigravityUsageReadDeps } from './native-account-usage-reading'
 import * as commit from './native-account-selection-commit'
+import * as hostOwner from './antigravity-host-store-owner'
 import { assertAntigravityAccountMutable } from './antigravity-store-resolution'
 
 export type AntigravityLaunchRestore = launchRestoreHelper.AntigravityLaunchRestore
@@ -74,6 +75,9 @@ export class AntigravityAccountService {
   /** Never reads a login whose read could raise a keychain dialog: such a login is named from
    *  the last read while its keychain item is unchanged, else listed as signed in but unread. */
   async listAccounts(): Promise<AntigravityAccountState> {
+    if (await this.isExternallyManaged()) {
+      return this.externalState()
+    }
     const listKeychain = async (fingerprint: string, persist: boolean, createdAt?: string) => {
       const vault = await this.store.read()
       return this.summary(vault, await this.logins.listed(vault, fingerprint, persist, createdAt))
@@ -83,10 +87,14 @@ export class AntigravityAccountService {
     return early && 'fingerprint' in early
       ? listKeychain(early.fingerprint, false, early.createdAt)
       : this.serialize(async () => {
-          const quiet = await this.backend.readWithoutPrompt?.()
-          return quiet && 'fingerprint' in quiet
-            ? listKeychain(quiet.fingerprint, true, quiet.createdAt)
-            : this.state(await this.reconcile(undefined, quiet))
+          const quiet = (await this.isExternallyManaged())
+            ? null
+            : await this.backend.readWithoutPrompt?.()
+          return quiet === null
+            ? this.externalState()
+            : quiet && 'fingerprint' in quiet
+              ? listKeychain(quiet.fingerprint, true, quiet.createdAt)
+              : this.state(await this.reconcile(undefined, quiet))
         }, false)
   }
 
@@ -112,16 +120,14 @@ export class AntigravityAccountService {
     if (signal?.aborted || (this.prompting > 0 && duringPrompt === 'skip')) {
       return Promise.resolve(undefined)
     }
-    if (this.prompting > 0) {
-      return operation(this.usageReadDeps(), false)
-    }
-    return this.serialize(
-      async () => (signal?.aborted ? undefined : operation(this.usageReadDeps(), true)),
-      false
-    )
+    const run = async (persist: boolean) =>
+      signal?.aborted || (await this.isExternallyManaged())
+        ? undefined
+        : operation(this.usageReadDeps(), persist)
+    return this.prompting > 0 ? run(false) : this.serialize(() => run(true), false)
   }
 
-  private usageReadDeps = (): AntigravityUsageReadDeps => ({
+  private usageReadDeps = () => ({
     store: this.store,
     withVaultWrite: this.withVaultWrite,
     backend: this.backend,
@@ -133,10 +139,13 @@ export class AntigravityAccountService {
 
   /** Reads agy's login even where that may raise a keychain dialog; only for an explicit request. */
   readonly readCurrentAccount = (): Promise<AntigravityAccountState> =>
-    this.serialize(async () => this.state(await this.reconcile()))
+    this.serialize(async () =>
+      (await this.isExternallyManaged()) ? this.externalState() : this.state(await this.reconcile())
+    )
 
   addCurrentAccount(options?: saved.AntigravityLoginSaveOptions): Promise<AntigravityAccountState> {
     return this.serialize(async () => {
+      await assertAntigravityAccountMutable(this.isExternallyManaged)
       const { vault, current } = await this.reconcile()
       if (!current) {
         throw new Error('Sign in with agy on this execution host, then save the current account.')
@@ -151,15 +160,11 @@ export class AntigravityAccountService {
     options?: saved.AntigravityLoginSaveOptions
   ) {
     return saved.saveAntigravityLogin(vault, current, options, {
-      store: this.store,
-      withVaultWrite: this.withVaultWrite,
+      ...this.usageReadDeps(),
       readNative: () => this.backend.read(),
       now: this.now,
-      matches: this.matches,
-      identifyToSave: (login, saveOptions) =>
-        this.rewrittenLogins.identifyToSave(login, saveOptions),
-      updateSnapshot: (target, login) => this.updateSnapshot(target, login),
-      logins: this.logins
+      identifyToSave: (l, o) => this.rewrittenLogins.identifyToSave(l, o),
+      updateSnapshot: this.updateSnapshot
     })
   }
 
@@ -198,20 +203,15 @@ export class AntigravityAccountService {
   }
 
   removeAccount(id: string): Promise<AntigravityAccountState> {
-    return this.serialize(async () => {
-      const { vault: initial, current } = await this.reconcile()
-      const account = initial.accounts.find((entry) => entry.id === id)
-      if (!account) {
-        throw new Error('Antigravity account was not found.')
-      }
-      if (current && this.matches(account, current)) {
-        throw new Error('Switch agy to another account before removing the one it is signed in to.')
-      }
-      const vault = await this.withVaultWrite(() =>
-        stateHelpers.removeAntigravityVaultAccount(this.store, id)
-      )
-      return this.state({ vault, current })
-    })
+    return this.serialize(() =>
+      hostOwner.removeAntigravityAccountFromService(id, {
+        ...this.usageReadDeps(),
+        isExternallyManaged: this.isExternallyManaged,
+        reconcile: () => this.reconcile(),
+        toState: this.state,
+        now: this.now
+      })
+    )
   }
 
   /** `mayPrompt: false` (a chat start) never waits on a keychain dialog: it skips the restore while
@@ -222,12 +222,10 @@ export class AntigravityAccountService {
       ? null
       : launchRestoreHelper.prepareAntigravityLoginForLaunch(
           {
-            store: this.store,
+            ...this.usageReadDeps(),
             readWithoutPrompt: this.backend.readWithoutPrompt?.bind(this.backend),
-            logins: this.logins,
             launchRestore: this.launchRestore,
             isPrompting: () => this.prompting > 0,
-            matches: this.matches,
             reconcile: async (id, quiet) =>
               commit.requireVerifiedLogin(await this.reconcile(id, quiet)),
             identifyForLaunch: (current) => this.rewrittenLogins.identifyForLaunch(current),
@@ -313,6 +311,13 @@ export class AntigravityAccountService {
           (a) => this.matches(a, current),
           this.now()
         )
+
+  private externalState = () =>
+    hostOwner.readExternalAntigravityAccountState(
+      this.store,
+      this.accountSwitchingEnabled,
+      this.now
+    )
 
   private state = ({ vault, current }: commit.AntigravityAccountLogin): AntigravityAccountState =>
     this.summary(vault, current ? this.logins.view(vault, current) : null)

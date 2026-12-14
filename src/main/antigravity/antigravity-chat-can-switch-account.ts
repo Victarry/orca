@@ -5,7 +5,7 @@
 import { dirname } from 'node:path'
 import { agentSessionAccountHomePath } from '../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import type { AgentSessionRecord } from '../../shared/agent-session/lifecycle/agent-session-record'
-import { isRecodeAntigravityHost } from './antigravity-external-store'
+import { isConfiguredHostAntigravityRecodeManaged } from './antigravity-host-store-owner'
 import { isAntigravityHostAccountHome } from './antigravity-host-acp'
 import { isAntigravityAgyOrcaAccountHome } from './antigravity-agy-orca-home'
 import { savedChatAuthOverridesAgyHost, savedChatAuthUsesAgyLogin } from './antigravity-chat-route'
@@ -51,7 +51,7 @@ export async function hostAntigravityChatCanSwitchAccount(
   }
   const homePath = agentSessionAccountHomePath(record.accountHome)
   if (
-    await isRecodeAntigravityHost(
+    await isConfiguredHostAntigravityRecodeManaged(
       homePath && isAntigravityHostAccountHome(record.accountHome)
         ? { homeDir: dirname(homePath) }
         : undefined

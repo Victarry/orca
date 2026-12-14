@@ -13,6 +13,7 @@ import { isTranscriptFile } from '../native-chat/transcript-discovery/transcript
 import { getProfileUserDataPath } from '../orca-profiles/profile-storage-paths'
 import { antigravityUserHome } from './antigravity-chat-user-skills'
 import { isRecodeAntigravityHost } from './antigravity-external-store'
+import { isConfiguredHostAntigravityRecodeManaged } from './antigravity-host-store-owner'
 import { readPathEnv } from './antigravity-store-resolution'
 import { agyUsesApiKey, isAntigravityHostAccountHome } from './antigravity-host-acp'
 import {
@@ -66,7 +67,10 @@ export const ANTIGRAVITY_TRANSCRIPT_IMPORT: StructuredAgentTranscriptImport = {
     const usable = await Promise.all(
       homes.map(async (home) => {
         const homeDir = dirname(agentSessionAccountHomePath(home) ?? '')
-        return (await isRecodeAntigravityHost({ homeDir })) || !(await agyUsesApiKey(homeDir))
+        return (
+          (await isConfiguredHostAntigravityRecodeManaged({ homeDir })) ||
+          !(await agyUsesApiKey(homeDir))
+        )
       })
     )
     const candidates = homes.filter((_, index) => usable[index])

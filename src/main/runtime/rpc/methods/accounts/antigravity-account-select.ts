@@ -5,11 +5,10 @@ import type { AntigravityAccountSelectResult } from '../../../../../shared/agent
 import { getAntigravityAccountService } from '../../../../antigravity/native-account-host'
 import { antigravityChatSignIn } from '../../../../antigravity/antigravity-chat-account'
 import { antigravitySignInHoldsNativeLogin } from '../../../../antigravity/antigravity-chat-sign-in'
-import { readAntigravityStoreOwnerEnv } from '../../../../antigravity/antigravity-external-store'
-import { RECODE_ACCOUNT_MANAGED_MESSAGE } from '../../../../antigravity/antigravity-store-resolution'
 import { AGY_HOST_SELECTION } from '../../../../antigravity/agy-account-selection'
 import { retireAgySharedServers } from '../../../../antigravity/agy-direct-login-revision'
 import {
+  assertHostAntigravitySelectAllowed,
   withAntigravityChatBackend,
   type AgyLaunchSettingsRuntime
 } from './antigravity-chat-backend'
@@ -21,12 +20,47 @@ import type {
   AntigravitySelectionGuard
 } from '../../../../antigravity/native-account-selection-commit'
 import { dismissAutomaticAccountSwitchCuts } from '../../../../../shared/settings/host-owned-settings'
+import * as chatAuth from '../../../../antigravity/antigravity-chat-auth-settings'
+import * as chatApiKey from '../../../../antigravity/antigravity-chat-api-key'
+import { detectAntigravityChatAuth } from '../../../../antigravity/antigravity-chat-auth-detect'
+import { lastAntigravityAgySignedOut } from '../../../../antigravity/antigravity-chat-route'
+import { readyAntigravityHostAcpVersion } from '../../../../antigravity/antigravity-host-acp'
+import { resolveHostStructuredAgentLaunchEnvironment } from '../../../agent-session/launch/structured-agent-launch-support'
+import { countStructuredAgentChats } from '../../../agent-session/lifecycle/structured-agent-chat-stop'
+
+export function detectHostAntigravityChatAuth(runtime: OrcaRuntimeService) {
+  const env = resolveHostStructuredAgentLaunchEnvironment(
+    'antigravity',
+    runtime.requireStore().getSettings()
+  )
+  const launchEnv = () => env
+  return detectAntigravityChatAuth({
+    config: () => chatAuth.readAntigravityChatAuthConfig(runtime.requireStore()),
+    launchEnv,
+    apiKeyStatus: () => chatApiKey.readAntigravityChatApiKeyStatus(launchEnv),
+    liveChats: () => countStructuredAgentChats('antigravity'),
+    agyVersion: readyAntigravityHostAcpVersion,
+    agySignedOut: lastAntigravityAgySignedOut
+  })
+}
 type SelectionRuntime = Pick<
   OrcaRuntimeService,
   'getUsageRateLimits' | 'onAntigravityAccountSwitched'
 > &
   AgyLaunchSettingsRuntime
 type AccountSelect = z.infer<typeof AntigravityAccountSelectParams>
+
+/** Saves agy's current login after verifying host credentials are not externally managed by Recode. */
+export async function addCurrentAntigravityAccount(
+  target: Parameters<typeof getAntigravityAccountService>[0],
+  runtime: OrcaRuntimeService,
+  service: AntigravityAccountService
+) {
+  if (target.runtime === 'host') {
+    await assertHostAntigravitySelectAllowed(runtime, service)
+  }
+  return service.addCurrentAccount()
+}
 
 /** Selects a saved Antigravity account: agy's login now, chats at their next send, and the host's
  *  agy terminals per the running-sessions setting. */
@@ -36,11 +70,8 @@ export async function selectAntigravityAccount(
 ): Promise<AntigravityAccountSelectResult> {
   const { target, accountId, answersAsk } = params
   const service = await getAntigravityAccountService(target)
-  if (
-    target.runtime === 'host' &&
-    ((await service.isManagedExternally()) || readAntigravityStoreOwnerEnv() === 'recode')
-  ) {
-    throw new Error(RECODE_ACCOUNT_MANAGED_MESSAGE)
+  if (target.runtime === 'host') {
+    await assertHostAntigravitySelectAllowed(runtime, service)
   }
   if (answersAsk) {
     return answerAntigravityTerminalsAsk(runtime, target, accountId, service)

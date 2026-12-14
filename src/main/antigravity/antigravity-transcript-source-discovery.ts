@@ -16,8 +16,8 @@ import {
 } from '../ai-vault/scanners/antigravity/session-scanner-antigravity-paths'
 import type { StructuredAgentSessionGoneRun } from '../native-chat/agent-session-wire/host/structured-agent-session-conversation-open'
 import { isAntigravityAgyOrcaAccountHome } from './antigravity-agy-orca-home'
-import { isRecodeAntigravityHost } from './antigravity-external-store'
-import { hasUnreadableCanonicalAntigravityTranscript } from './antigravity-store-resolution'
+import { hasUnreadableCanonicalAntigravityTranscript } from './antigravity-canonical-transcript-guard'
+import { isConfiguredHostAntigravityRecodeManaged } from './antigravity-host-store-owner'
 import { isAntigravityHostAccountHome } from './antigravity-host-acp'
 import { getProfileUserDataPath } from '../orca-profiles/profile-storage-paths'
 import {
@@ -229,7 +229,7 @@ export async function findAntigravityTranscriptSource(
   )
   const hostHome = homes.find(isAntigravityHostAccountHome) ?? homes[0]
   const recodeManaged = hostHome
-    ? await isRecodeAntigravityHost({ homeDir: dirname(hostHome.path.trim()) })
+    ? await isConfiguredHostAntigravityRecodeManaged({ homeDir: dirname(hostHome.path.trim()) })
     : false
   const addCanonicals = (target: string[]) => {
     for (const home of homes) {

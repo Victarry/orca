@@ -4,6 +4,7 @@ import { dirname, isAbsolute } from 'node:path'
 import { agyDiscoveryFolder, agyDiscoveryHomeArgs } from './agy-discovery-home'
 import { antigravityUserHome } from './antigravity-chat-user-skills'
 import { isRecodeAntigravityHost, stripAntigravityDirFlags } from './antigravity-external-store'
+import { scrubAntigravityRecodeEnvironment } from './antigravity-host-store-owner'
 import { readPathEnv } from './antigravity-store-resolution'
 import {
   createAcpAgentConnection,
@@ -62,7 +63,15 @@ async function initializeFromDisposableFolder(
       homeDir,
       searchPath: readPathEnv(launch.env)
     })
-    // In Recode mode, never pass --gemini-dir/--app-data-dir; folder.path is only a disposable cwd.
+    // In Recode mode, never pass --gemini-dir/--app-data-dir; pin RECODE_HOME to host and strip OWNER.
+    const probeEnv = { ...launch.env }
+    const recodeRemoved = recodeManaged
+      ? scrubAntigravityRecodeEnvironment(probeEnv, process.env)
+      : []
+    const probeEnvToDelete =
+      recodeRemoved.length > 0
+        ? [...new Set([...launch.envToDelete, ...recodeRemoved])]
+        : launch.envToDelete
     const args = recodeManaged
       ? stripAntigravityDirFlags(launch.args)
       : [
@@ -74,7 +83,7 @@ async function initializeFromDisposableFolder(
     outcome.initialized = await runAgentModelCatalogSession(
       () => {
         connection = createAcpAgentConnection(
-          { ...launch, args, cwd: folder.path },
+          { ...launch, args, env: probeEnv, envToDelete: probeEnvToDelete, cwd: folder.path },
           { clientInfo: ORCA_ACP_CLIENT_INFO }
         )
         return connection

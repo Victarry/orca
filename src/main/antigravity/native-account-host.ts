@@ -16,7 +16,7 @@ import {
   type AntigravityLaunchRestore
 } from './native-account-service'
 import { antigravitySignInHoldsNativeLogin } from './antigravity-chat-sign-in'
-import { isRecodeAntigravityHost } from './antigravity-external-store'
+import { isConfiguredHostAntigravityRecodeManaged } from './antigravity-host-store-owner'
 
 let service: AntigravityAccountService | null = null
 const wslServices = new Map<string, AntigravityAccountService>()
@@ -115,7 +115,7 @@ export async function getAntigravityAccountService(
     getAntigravityAccountVaultPath(),
     {
       launchRestore: { signInHoldsLogin: antigravitySignInHoldsNativeLogin },
-      isExternallyManaged: () => isRecodeAntigravityHost({ homeDir: hostHome })
+      isExternallyManaged: () => isConfiguredHostAntigravityRecodeManaged({ homeDir: hostHome })
     }
   )
   return service

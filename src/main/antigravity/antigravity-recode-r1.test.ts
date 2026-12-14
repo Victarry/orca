@@ -644,11 +644,21 @@ describe.skipIf(process.platform === 'win32')('Antigravity Recode R1 review fixe
     expect(hostState.chatUsesAgy).toBe(true)
     expect(hostState.chatAgyVersion).toBe('1.5.17')
 
-    // WSL target stays untouched.
+    // WSL target uses its own non-Recode service and stays untouched even when the host runtime is Recode-managed.
+    const wslService = new AntigravityAccountService(
+      native.store,
+      native.backend,
+      undefined,
+      async (token) => ({
+        email: `${token}@example.invalid`,
+        subject: token,
+        issuer: 'https://accounts.google.com'
+      })
+    )
     const wslState = await withAntigravityChatBackend(
       runtime,
       { runtime: 'wsl', wslDistro: 'Ubuntu' },
-      await guardedService.listAccounts()
+      await wslService.listAccounts()
     )
     expect(wslState.externallyManagedBy).toBeUndefined()
     expect(wslState.resolvedWslDistro).toBe('Ubuntu')

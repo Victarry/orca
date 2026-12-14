@@ -15,6 +15,7 @@ import {
   type AntigravityStoreOwner
 } from './antigravity-external-store'
 import { antigravityHostAccountHome, isAntigravityHostAccountHome } from './antigravity-host-acp'
+import { scrubAntigravityRecodeEnvironment } from './antigravity-host-store-owner'
 import { parseAgyModelListing } from './antigravity-model-listing'
 import { createAntigravitySessionStoreHooks } from './antigravity-session-store-hooks'
 import { isSlotOnlyAntigravityConversation, readPathEnv } from './antigravity-store-resolution'
@@ -36,7 +37,12 @@ export function createAntigravityRecodeLaunchSpec(
     dialectForAuth: undefined,
     authMethod: undefined,
     authMethodBeforeSession: undefined,
-    scrubEnvironment: (env, inherited) => scrubHostEnvironment(env, inherited),
+    scrubEnvironment: (env, inherited) => [
+      ...new Set([
+        ...scrubHostEnvironment(env, inherited),
+        ...scrubAntigravityRecodeEnvironment(env, inherited)
+      ])
+    ],
     dialect: { ...ANTIGRAVITY_ACP_DIALECT, signInAccount: 'system' },
     prepareSessionStore: undefined,
     prepareCopyStore: undefined,

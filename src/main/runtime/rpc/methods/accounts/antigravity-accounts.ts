@@ -7,13 +7,12 @@ import { AntigravityChatAuthConfigSchema } from '../../../../../shared/agent-acc
 import { getAntigravityAccountService } from '../../../../antigravity/native-account-host'
 import * as chatBackend from './antigravity-chat-backend'
 import * as chatRoute from '../../../../antigravity/antigravity-chat-route'
-import { readyAntigravityHostAcpVersion } from '../../../../antigravity/antigravity-host-acp'
 import { reconcileAgyLoginWatchAfterInAppSignIn } from '../../../../antigravity/agy-login-change-watch'
 import { antigravityChatSignIn } from '../../../../antigravity/antigravity-chat-account'
 import { agentModelCatalogStore } from '../../../../native-chat/agent-model-catalog/agent-model-catalog-store'
 import * as chatSignIn from '../../../../antigravity/antigravity-chat-sign-in'
 import * as loginChange from './agy-login-change'
-import { selectAntigravityAccount } from './antigravity-account-select'
+import * as accountSelect from './antigravity-account-select'
 import { prunePausedAccountsOnStore } from '../../../../../shared/settings/paused-accounts'
 import { antigravityAccountRenameMethod } from './antigravity-account-rename'
 import { antigravityAccountReorderMethod } from './antigravity-account-reorder'
@@ -22,7 +21,6 @@ import { resolveHostStructuredAgentLaunchEnvironment } from '../../../agent-sess
 import * as chatStop from '../../../agent-session/lifecycle/structured-agent-chat-stop'
 import * as chatAuth from '../../../../antigravity/antigravity-chat-auth-settings'
 import * as chatApiKey from '../../../../antigravity/antigravity-chat-api-key'
-import { detectAntigravityChatAuth } from '../../../../antigravity/antigravity-chat-auth-detect'
 import { acpHostBackendInput } from '../../../../acp/launch/acp-launch-command'
 import { ANTIGRAVITY_LAUNCH_SPEC } from '../../../../antigravity/antigravity-acp-launch-spec'
 import { getProfileUserDataPath } from '../../../../orca-profiles/profile-storage-paths'
@@ -38,22 +36,6 @@ const chatLaunchEnv = (runtime: OrcaRuntimeService) => () =>
   resolveHostStructuredAgentLaunchEnvironment('antigravity', runtime.requireStore().getSettings())
 const apiKeyStatus = (runtime: OrcaRuntimeService) =>
   chatApiKey.readAntigravityChatApiKeyStatus(chatLaunchEnv(runtime))
-
-function detectChatAuth(runtime: OrcaRuntimeService) {
-  // One environment read serves the key check and the ADC lookup. It serves the shell capture
-  // chats launch from, refreshed in the background at most every 10s; it waits only for the
-  // first capture after a start, so a GEMINI_API_KEY exported by the profile is seen.
-  const env = chatLaunchEnv(runtime)()
-  const launchEnv = () => env
-  return detectAntigravityChatAuth({
-    config: () => chatAuth.readAntigravityChatAuthConfig(runtime.requireStore()),
-    launchEnv,
-    apiKeyStatus: () => chatApiKey.readAntigravityChatApiKeyStatus(launchEnv),
-    liveChats: () => chatStop.countStructuredAgentChats('antigravity'),
-    agyVersion: readyAntigravityHostAcpVersion,
-    agySignedOut: chatRoute.lastAntigravityAgySignedOut
-  })
-}
 
 /** Signs agy in where chats on agy's own home run it, with their environment. */
 const agySignInHost = (runtime: OrcaRuntimeService): chatSignIn.AntigravityChatSignInHost => ({
@@ -119,17 +101,28 @@ function signInOwner({ caller }: Pick<RpcContext, 'caller'>): string {
 
 type AccountService = Awaited<ReturnType<typeof getAntigravityAccountService>>
 
+type AccountTarget = Parameters<typeof getAntigravityAccountService>[0]
+
 const accountsAnswer =
   (
-    operation: (service: AccountService) => ReturnType<AccountService['listAccounts']>,
+    operation: (
+      service: AccountService,
+      ctx: RpcContext,
+      target: AccountTarget
+    ) => ReturnType<AccountService['listAccounts']>,
     mode: 'read' | 'sync' | 'remove' = 'read'
   ) =>
-  async (target: Parameters<typeof getAntigravityAccountService>[0], ctx: RpcContext) => {
-    const state = await operation(await getAntigravityAccountService(target))
-    if (target.runtime === 'host' && (mode === 'remove' || state.accounts.length > 0)) {
+  async (target: AccountTarget, ctx: RpcContext) => {
+    const state = await operation(await getAntigravityAccountService(target), ctx, target)
+    const external = target.runtime === 'host' && state.externallyManagedBy === 'recode'
+    if (
+      target.runtime === 'host' &&
+      !external &&
+      (mode === 'remove' || state.accounts.length > 0)
+    ) {
       prunePausedAccountsOnStore(ctx.runtime.requireStore?.(), 'antigravity', state.accounts)
     }
-    if (mode !== 'read') {
+    if (mode !== 'read' && !external) {
       void loginChange.syncAntigravityUsageAfterAccountMutation(ctx.runtime, target)
     }
     return chatBackend.withAntigravityChatBackend(ctx.runtime, target, state)
@@ -173,13 +166,17 @@ export const ANTIGRAVITY_ACCOUNT_METHODS = [
     name: 'accounts.antigravityAddCurrent',
     ...notShared('accounts-admin'),
     params: paramsSchema.AntigravityAccountTargetParams,
-    handler: accountsAnswer((service) => service.addCurrentAccount(), 'sync')
+    handler: accountsAnswer(
+      (service, ctx, target) =>
+        accountSelect.addCurrentAntigravityAccount(target, ctx.runtime, service),
+      'sync'
+    )
   }),
   defineMethod({
     name: 'accounts.antigravitySelect',
     ...notShared('accounts-admin'),
     params: paramsSchema.AntigravityAccountSelectParams,
-    handler: (params, ctx) => selectAntigravityAccount(params, ctx.runtime)
+    handler: (params, ctx) => accountSelect.selectAntigravityAccount(params, ctx.runtime)
   }),
   defineMethod({
     // The window that switched shows no pane for these: the host moves them by its rule.
@@ -306,7 +303,7 @@ export const ANTIGRAVITY_ACCOUNT_METHODS = [
     params: null,
     handler: (_, ctx) => {
       chatBackend.readAgySignInInBackground(ctx.runtime)
-      return detectChatAuth(ctx.runtime)
+      return accountSelect.detectHostAntigravityChatAuth(ctx.runtime)
     }
   }),
   defineMethod({
