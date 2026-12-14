@@ -198,6 +198,8 @@ export const CONNECTOR_ACT_ERROR_CODES = [
   'leave_unavailable',
   'thread_mute_not_saved',
   // A leave whose save's outcome is unknown: it may have taken.
-  'leave_unconfirmed'
+  'leave_unconfirmed',
+  // Local Feishu / Lark turn handling `bot reply --file` via bots.lark.cliReply instead of Orca Cloud.
+  'lark_local_reply_required'
 ] as const
 export type ConnectorActErrorCode = (typeof CONNECTOR_ACT_ERROR_CODES)[number]

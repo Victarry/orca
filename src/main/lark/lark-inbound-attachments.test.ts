@@ -77,6 +77,7 @@ function makeRestClient(fetchImpl: typeof fetch): LarkRestClient {
 const tokenFetch = (
   handler: (url: string, init?: RequestInit) => Promise<Response> | Response
 ): typeof fetch =>
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test fetch stub matches call signature without preconnect property.
   (async (input, init) => {
     const url =
       typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
@@ -263,7 +264,9 @@ describe('Lark inbound attachment preparation & security guards', () => {
     })
     expect(prepared.aborted).toBe(false)
     expect(prepared.inlineImages).toHaveLength(1)
-    expect(readFileSync(prepared.inlineImages[0]!)).toEqual(PNG_BYTES)
+    const storedPng = readFileSync(prepared.inlineImages[0]!)
+    expect(storedPng.length).toBe(PNG_BYTES.length)
+    expect(storedPng.equals(PNG_BYTES)).toBe(true)
     expect(prepared.text).toContain('please analyze these')
     expect(prepared.text).toContain('[attachment skipped: huge.zip (exceeds 20 MiB limit)]')
     expect(prepared.text).toContain('[attachment failed: broken.txt (HTTP 500)]')
@@ -301,6 +304,7 @@ describe('Lark inbound attachment preparation & security guards', () => {
   it('notifies and does not start an empty turn when an attachment-only message fails completely in LarkBridge', async () => {
     const replies: { messageId: string; content: unknown }[] = []
     const sentMessages: unknown[] = []
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test LarkRestClient stub implements only the methods exercised by LarkBridge.
     const client = {
       downloadMessageResource: vi.fn(async () => {
         throw new LarkAttachmentTooLargeError(
@@ -321,6 +325,7 @@ describe('Lark inbound attachment preparation & security guards', () => {
 
     const start = vi.fn()
     const send = vi.fn()
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test ExternalConversationSeam stub implements only watch/linkedChat/start/send.
     const seam = {
       watch: () => () => {},
       linkedChat: () => false,
@@ -335,6 +340,7 @@ describe('Lark inbound attachment preparation & security guards', () => {
       getClient: () => client,
       listConnectedAppIds: () => [APP_ID],
       getBotNameForApp: () => 'Scout',
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test dispatchInbound does not read router members.
       getRouter: () => ({}) as LarkRouter
     })
 

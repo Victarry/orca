@@ -307,6 +307,13 @@ describe('LarkRestClient', () => {
         sendJson(res, 200, { code: 0, data: { file_key: 'file_v2_abc' } })
         return
       }
+      if (req.url === '/open-apis/im/v1/images' && req.method === 'POST') {
+        expect(body).toContain('name="image_type"')
+        expect(body).toContain('message')
+        expect(body).toContain('shot.png')
+        sendJson(res, 200, { code: 0, data: { image_key: 'img_v3_xyz' } })
+        return
+      }
       sendJson(res, 404, { code: 404, msg: 'not found' })
     })
     closers.push(server.close)
@@ -339,7 +346,13 @@ describe('LarkRestClient', () => {
       bytes: Buffer.from('# Long response\n', 'utf-8')
     })
     expect(uploaded.fileKey).toBe('file_v2_abc')
+    const uploadedImg = await client.uploadImage({
+      fileName: 'shot.png',
+      bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    })
+    expect(uploadedImg.imageKey).toBe('img_v3_xyz')
     await expect(client.deleteMessage('om_missing')).rejects.toBeInstanceOf(LarkApiError)
+    expect(calls).toContain('POST /open-apis/im/v1/images')
     expect(calls).toContain('PATCH /open-apis/im/v1/messages/om_reply_1')
     expect(calls).toContain('DELETE /open-apis/im/v1/messages/om_reply_1')
   })

@@ -33,6 +33,7 @@ import { botSessionAgent } from '../../../../bots/bot-preamble'
 import { botBackgroundCompletionStartsTurn } from '../../../../bots/bot-background-completion-wakeup'
 import { getStructuredAgentSessionHost } from '../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { requireStructuredHost } from '../../../../bots/bot-chat-session'
+import { replyToLarkTurn, resolveActiveLarkReplyContext } from '../../../../lark/lark-bot-reply'
 
 export function requireSeam(
   runtime: Pick<OrcaRuntimeService, 'getExternalConversationSeam'>
@@ -53,8 +54,13 @@ export const CONNECTOR_METHODS = [
     params: ConnectorReply,
     handler: async (params, context) => {
       const { replyId, text, review } = params
+      const sessionId = 'sessionId' in params ? params.sessionId : undefined
       const paneKey = 'paneKey' in params ? params.paneKey : chatPaneKey(params.sessionId)
       const target = requireSeam(context.runtime).replyTarget(paneKey)
+      const larkContext = await resolveActiveLarkReplyContext(context.runtime, sessionId, target)
+      if (larkContext) {
+        return replyToLarkTurn(context.runtime, larkContext, { replyId, text, sessionId })
+      }
       if (!target) {
         throw new Error('not_a_cloud_conversation')
       }

@@ -4,6 +4,7 @@ import { defineMethod } from '../core'
 import { ConnectorActError, actAsBot } from './connector-act'
 import { readBotTurn } from './orchestration/messaging/bot-recipient'
 import type { BotRequestConversation, BotWakingPlace } from '../../../bots/bot-request-asker'
+import { reactToLarkTurn } from '../../../lark/lark-bot-reply'
 
 /** The message a react goes on: the one the cloud named. From an older cloud, on GitHub the comment
  *  by its link, in Slack the thread's first message; Linear's links name no message it can find. */
@@ -41,9 +42,17 @@ export const CONNECTOR_REACT_METHOD = defineMethod({
     const { turn, conversation } = runtime.bots.enabled()
       ? await readBotTurn(runtime, runtime.getOrchestrationDb(), sessionId)
       : { turn: null, conversation: null }
-    const ref = conversation && turn?.wokenAt ? wakingMessageRef(turn.wokenAt, conversation) : null
+    const ref =
+      conversation && turn?.wokenAt
+        ? wakingMessageRef(turn.wokenAt, conversation)
+        : turn?.wokenAt?.messageRef?.startsWith('lark:')
+          ? turn.wokenAt.messageRef
+          : null
     if (!ref) {
       throw new ConnectorActError('no_waking_message', NO_MESSAGE)
+    }
+    if (ref.startsWith('lark:')) {
+      return reactToLarkTurn(runtime, sessionId, ref, emoji)
     }
     // The same path as any verb, so the bot, look-around and cloud checks hold.
     const answer = await actAsBot(

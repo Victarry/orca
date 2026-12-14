@@ -1,6 +1,6 @@
 // Typed Feishu/Lark Open API client built on plain fetch transport.
 import { randomUUID } from 'node:crypto'
-import type { LarkGroupMsgStatus, LarkRegion } from '../../shared/connector-bot-lark-contract'
+import type { LarkRegion } from '../../shared/connector-bot-lark-contract'
 import {
   asLarkNumber,
   asLarkRecord,
@@ -12,6 +12,14 @@ import {
   type LarkRestClientOptions
 } from './lark-http-transport'
 import { classifyProbeError } from './lark-probe-error'
+import type {
+  LarkAccessProbeResult,
+  LarkBotInfo,
+  LarkChatMember,
+  LarkChatSummary,
+  LarkListedMessage,
+  LarkMessageResult
+} from './lark-rest-types'
 
 export {
   isLarkAuthError,
@@ -21,35 +29,14 @@ export {
   LarkAttachmentTooLargeError
 } from './lark-http-transport'
 export type { LarkApiErrorRecord, LarkBinaryRequestOptions, LarkRestClientOptions }
-
-export type LarkBotInfo = { openId: string; appName: string; activateStatus: number }
-export type LarkMessageResult = {
-  messageId: string
-  threadId?: string
-  rootId?: string
-  chatId?: string
-}
-export type LarkChatSummary = { chatId: string; name: string; avatar?: string }
-export type LarkChatMember = { openId: string; name: string }
-export type LarkListedMessage = {
-  messageId: string
-  rootId?: string
-  parentId?: string
-  threadId?: string
-  chatId?: string
-  msgType: string
-  createTime?: string
-  senderId?: string
-  senderType?: string
-  bodyContent?: string
-}
-export type LarkAccessProbeResult = {
-  status: 'connected' | 'pending_admin' | 'auth_error'
-  botOpenId?: string
-  botName?: string
-  groupMsgStatus: LarkGroupMsgStatus
-  errorCode?: number | null
-}
+export type {
+  LarkAccessProbeResult,
+  LarkBotInfo,
+  LarkChatMember,
+  LarkChatSummary,
+  LarkListedMessage,
+  LarkMessageResult
+} from './lark-rest-types'
 
 type OutboundMsgType = 'text' | 'interactive' | 'file' | 'image' | 'post'
 type PageResult<T> = { items: T[]; hasMore: boolean; pageToken?: string }
@@ -219,6 +206,14 @@ export class LarkRestClient {
       'DELETE',
       `/open-apis/im/v1/messages/${enc(messageId)}/reactions/${enc(reactionId)}`
     )
+  }
+
+  async uploadImage(input: { bytes: Buffer; fileName?: string }): Promise<{ imageKey: string }> {
+    const form = new FormData()
+    form.set('image_type', 'message')
+    form.set('image', new Blob([new Uint8Array(input.bytes)]), input.fileName ?? 'image.png')
+    const res = await this.transport.authedMultipart('/open-apis/im/v1/images', form)
+    return { imageKey: asLarkString(asLarkRecord(res.data)?.image_key) ?? '' }
   }
 
   async uploadFile(input: {

@@ -116,7 +116,7 @@ describe('BOT_LARK_METHODS', () => {
     rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  it('returns BOT_LARK_OFF for all 10 methods when the switch is off', async () => {
+  it('returns BOT_LARK_OFF for all 16 methods when the switch is off', async () => {
     process.env.ORCA_TEST_LARK_CONNECTOR = '0'
     const sampleParams: Record<string, unknown> = {
       'bots.lark.state': null,
@@ -133,9 +133,15 @@ describe('BOT_LARK_METHODS', () => {
       'bots.lark.checkApproval': { appId: APP_ID },
       'bots.lark.people': { appId: APP_ID, query: '' },
       'bots.lark.disconnect': { botId: 'bot-scout', appId: APP_ID },
-      'bots.lark.exportDiagnostics': { appId: APP_ID }
+      'bots.lark.exportDiagnostics': { appId: APP_ID },
+      'bots.lark.cliStatus': { bot: 'bot-scout' },
+      'bots.lark.cliChats': { bot: 'bot-scout' },
+      'bots.lark.cliRead': { bot: 'bot-scout', target: 'oc_123' },
+      'bots.lark.cliSend': { bot: 'bot-scout', target: 'owner', text: 'hi' },
+      'bots.lark.cliReact': { bot: 'bot-scout', messageId: 'om_1', emoji: 'THUMBSUP' },
+      'bots.lark.cliReply': { callerSessionId: 'sess-1', replyId: 'rep-1', text: 'hi' }
     }
-    expect(BOT_LARK_METHODS).toHaveLength(10)
+    expect(BOT_LARK_METHODS).toHaveLength(16)
     for (const method of BOT_LARK_METHODS) {
       const res = await callMethod(method.name, sampleParams[method.name], ctx)
       expect(res, method.name).toEqual({ ok: false, error: BOT_LARK_OFF })
@@ -446,14 +452,17 @@ describe('BOT_LARK_METHODS', () => {
       resolveHost = resolve
     })
     const ensureLarkHost = vi.fn(() => pendingHost)
+    const bootingRuntime: {
+      larkHost: LarkHostService | null
+      ensureLarkHost: typeof ensureLarkHost
+      bots: typeof ctx.runtime.bots
+    } = {
+      larkHost: null,
+      ensureLarkHost,
+      bots: ctx.runtime.bots
+    }
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal RpcContext simulating unmounted larkHost during async boot
-    const bootingCtx = {
-      runtime: {
-        larkHost: null as LarkHostService | null,
-        ensureLarkHost,
-        bots: ctx.runtime.bots
-      }
-    } as unknown as RpcContext
+    const bootingCtx = { runtime: bootingRuntime } as unknown as RpcContext
 
     const statePromise = callMethod<{ ok: boolean; value?: { apps: unknown[] } }>(
       'bots.lark.state',

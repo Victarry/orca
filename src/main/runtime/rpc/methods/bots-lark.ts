@@ -32,6 +32,7 @@ import {
   startLarkQrSession,
   toLarkAppStatus
 } from '../../../lark/lark-setup-service'
+import { LARK_CLI_RPC_METHODS } from '../../../lark/lark-cli-rpc'
 import type { RpcContext } from '../core'
 import { defineMethod } from '../core'
 
@@ -240,5 +241,6 @@ export const BOT_LARK_METHODS = [
           )
         })
       })
-  })
+  }),
+  ...LARK_CLI_RPC_METHODS
 ]

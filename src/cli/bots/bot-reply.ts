@@ -29,6 +29,7 @@ import {
 import { readMessageText } from '../slack/slack-action-args'
 import type { ActionResult } from '../slack/slack-action-format'
 import { replyWithHtmlPages } from './bot-reply-html-pages'
+import { replyWithFilesOrLark } from './bot-reply-lark'
 import {
   formatAttached,
   formatCard,
@@ -239,10 +240,12 @@ export const BOT_REPLY_HANDLERS: Record<string, CommandHandler> = {
             )
             .catch(refusalOf)
         : undefined
-    // With files, --text goes with them as one post.
+    // With files, --text goes with them as one post (local Lark turns bypass Orca Cloud).
     const attached =
       files.length > 0 && sessionId
-        ? await replyWithFiles(client, sessionId, files, text)
+        ? await replyWithFilesOrLark(client, sessionId, files, text, REPLY_TIMEOUT_MS, () =>
+            replyWithFiles(client, sessionId, files, text)
+          )
         : undefined
     // Buttons need the post's own id for a press to find, so they go as an act, not the reply outbox.
     const offered =

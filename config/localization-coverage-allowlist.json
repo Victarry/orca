@@ -442,6 +442,10 @@
     "reason": "CLI and agent text for orca bot connectors."
   },
   {
+    "filePath": "src/shared/bots/bot-connectors-lark.ts",
+    "reason": "CLI and agent text for orca bot connectors."
+  },
+  {
     "filePath": "src/shared/bots/bot-work-list.ts",
     "reason": "CLI and agent text."
   },

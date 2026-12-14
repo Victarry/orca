@@ -258,6 +258,14 @@ import {
   BotItemsShow
 } from './bots-items-params'
 import {
+  BotLarkCliChats,
+  BotLarkCliReact,
+  BotLarkCliRead,
+  BotLarkCliReply,
+  BotLarkCliSend,
+  BotLarkCliStatus
+} from './bots-lark-cli-params'
+import {
   BotAccessDecide,
   BotAccessRedeem,
   BotAgentChoices,
@@ -1549,6 +1557,12 @@ export const RPC_PARAMS_BY_METHOD = {
   'bots.kickoff.retry': BotChat,
   'bots.lark.cancelQr': BotLarkQrSession,
   'bots.lark.checkApproval': BotLarkAppId,
+  'bots.lark.cliChats': BotLarkCliChats,
+  'bots.lark.cliReact': BotLarkCliReact,
+  'bots.lark.cliRead': BotLarkCliRead,
+  'bots.lark.cliReply': BotLarkCliReply,
+  'bots.lark.cliSend': BotLarkCliSend,
+  'bots.lark.cliStatus': BotLarkCliStatus,
   'bots.lark.completePairing': BotLarkAppId,
   'bots.lark.connectManual': BotLarkConnectManual,
   'bots.lark.disconnect': BotLarkDisconnect,

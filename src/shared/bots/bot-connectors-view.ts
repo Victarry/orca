@@ -2,6 +2,12 @@
 // this computer, and whether Orca Cloud wakes it there; with the workspaces it is in, as refs.
 import { botLinearWorkspaces, botSlackApps, type Bot } from '../bot-types'
 import { CONNECTOR_OFFER_NAMES, type ConnectorOfferSource } from './bot-connector-offer'
+import {
+  larkConnectorService,
+  larkConnectorWorkspaces,
+  type LocalLarkAppView,
+  type LocalLarkSignIn
+} from './bot-connectors-lark'
 import type { GoogleAccountView, GoogleServiceReadiness } from '../google/google-connect-types'
 import { GOOGLE_SERVICE_INFO } from '../google/google-scopes'
 import { botGoogleConnectState, type GoogleHostConnect } from '../google/google-bot-connect-state'
@@ -12,8 +18,11 @@ import {
   type GoogleDefaultRead
 } from '../google/google-bot-accounts'
 
+export { larkConnectorWorkspaces, type LocalLarkAppView, type LocalLarkSignIn }
+export type BotConnectorServiceSource = ConnectorOfferSource | 'lark'
+
 export type BotConnectorService = {
-  source: ConnectorOfferSource
+  source: BotConnectorServiceSource
   tool: string
   /** Who what the tool does shows as: the bot's owner, or the bot itself. */
   actsAs: 'owner' | 'bot'
@@ -72,6 +81,7 @@ export type LocalSignIns = {
   googleApp?: boolean
   googleDefault?: GoogleDefaultRead
   plane?: LocalPlaneSignIn
+  lark?: LocalLarkSignIn
 }
 
 const OFFER_GOOGLE = '`orca bot connectors --offer google`'
@@ -256,12 +266,13 @@ export function botConnectorServices(
           )
         ]
       : []),
-    ...(local.plane ? [planeService(bot, local.plane)] : [])
+    ...(local.plane ? [planeService(bot, local.plane)] : []),
+    ...(local.lark && local.lark.apps.length > 0 ? [larkConnectorService(local.lark)] : [])
   ]
 }
 
 function serviceLines(service: BotConnectorService, botName: string): string[] {
-  const name = CONNECTOR_OFFER_NAMES[service.source]
+  const name = service.source === 'lark' ? 'Feishu / Lark' : CONNECTOR_OFFER_NAMES[service.source]
   const as = service.actsAs === 'owner' ? 'as your owner' : `as ${botName}`
   const state = service.connectionUnknown
     ? `Couldn’t check connection. ${service.gap ?? ''}`.trim()
@@ -274,7 +285,10 @@ function serviceLines(service: BotConnectorService, botName: string): string[] {
         ? (service.gap ?? '')
         : `${service.actsAs === 'bot' ? 'Not connected.' : 'Not signed in.'} ${service.gap ?? ''}`.trim()
   const wakes =
-    service.source === 'slack' || service.source === 'google' || service.source === 'plane'
+    service.source === 'slack' ||
+    service.source === 'google' ||
+    service.source === 'plane' ||
+    service.source === 'lark'
       ? null
       : service.wakes
         ? `  Connected: Orca wakes ${botName} on @mentions and watched events here.`
