@@ -1,5 +1,6 @@
 // Conversation ID helpers and structured message text/attachment extraction for Feishu/Lark events.
 import { asLarkNumber, asLarkRecord, asLarkString, type LarkRawRecord } from './lark-http-transport'
+import { extractLarkInteractiveCardText } from './lark-interactive-card'
 import type { LarkMessageMention } from './lark-ws-events'
 
 export type LarkInboundAttachmentSpec = {
@@ -217,6 +218,21 @@ export function parseLarkInboundMessage(
     return {
       text: stripBotMentions(rawText, mentions, botOpenId),
       attachments,
+      unsupportedOnly: false
+    }
+  }
+  if (msgType === 'interactive') {
+    const cardText = extractLarkInteractiveCardText(content)
+    return {
+      text: stripBotMentions(cardText, mentions, botOpenId),
+      attachments: [],
+      unsupportedOnly: false
+    }
+  }
+  if (msgType === 'merge_forward') {
+    return {
+      text: '[Merged and forwarded messages]',
+      attachments: [],
       unsupportedOnly: false
     }
   }

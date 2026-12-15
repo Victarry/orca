@@ -136,14 +136,29 @@ export class LarkRestClient {
     await this.transport.authedJson('DELETE', `/open-apis/im/v1/messages/${enc(messageId)}`)
   }
 
-  async getMessage(messageId: string): Promise<LarkListedMessage | null> {
+  async getMessageItems(messageId: string): Promise<LarkListedMessage[]> {
     const res = await this.transport.authedJson(
       'GET',
       `/open-apis/im/v1/messages/${enc(messageId)}`
     )
     const data = asLarkRecord(res.data)
-    const raw = Array.isArray(data?.items) ? asLarkRecord(data.items[0]) : data
-    return parseLarkListedMessage(raw)
+    if (Array.isArray(data?.items)) {
+      const items: LarkListedMessage[] = []
+      for (const raw of data.items) {
+        const parsed = parseLarkListedMessage(asLarkRecord(raw))
+        if (parsed) {
+          items.push(parsed)
+        }
+      }
+      return items
+    }
+    const single = parseLarkListedMessage(data)
+    return single ? [single] : []
+  }
+
+  async getMessage(messageId: string): Promise<LarkListedMessage | null> {
+    const items = await this.getMessageItems(messageId)
+    return items[0] ?? null
   }
 
   async listMessages(input: {

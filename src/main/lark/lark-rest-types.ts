@@ -1,6 +1,7 @@
 // Shared response types and record parsers for LarkRestClient.
 import type { LarkGroupMsgStatus } from '../../shared/connector-bot-lark-contract'
 import { asLarkRecord, asLarkString, type LarkRawRecord } from './lark-http-errors'
+import type { LarkMessageMention } from './lark-ws-events'
 
 export type LarkBotInfo = { openId: string; appName: string; activateStatus: number }
 
@@ -26,6 +27,7 @@ export type LarkListedMessage = {
   messageId: string
   rootId?: string
   parentId?: string
+  upperMessageId?: string
   threadId?: string
   chatId?: string
   msgType: string
@@ -33,6 +35,7 @@ export type LarkListedMessage = {
   senderId?: string
   senderType?: string
   bodyContent?: string
+  mentions?: LarkMessageMention[]
 }
 
 export type LarkAccessProbeResult = {
@@ -60,17 +63,35 @@ export function parseLarkListedMessage(rec: LarkRawRecord | null): LarkListedMes
     return null
   }
   const sender = asLarkRecord(rec.sender)
+  const mentions: LarkMessageMention[] = []
+  if (Array.isArray(rec.mentions)) {
+    for (const entry of rec.mentions) {
+      const m = asLarkRecord(entry)
+      const key = asLarkString(m?.key)
+      if (!m || !key) {
+        continue
+      }
+      const idRec = asLarkRecord(m.id)
+      mentions.push({
+        key,
+        openId: asLarkString(idRec?.open_id) ?? asLarkString(m.open_id) ?? asLarkString(m.id),
+        name: asLarkString(m.name)
+      })
+    }
+  }
   return {
     messageId,
     rootId: asLarkString(rec.root_id),
     parentId: asLarkString(rec.parent_id),
+    upperMessageId: asLarkString(rec.upper_message_id),
     threadId: asLarkString(rec.thread_id),
     chatId: asLarkString(rec.chat_id),
     msgType: asLarkString(rec.msg_type) ?? 'text',
     createTime: asLarkString(rec.create_time),
     senderId: asLarkString(sender?.id),
     senderType: asLarkString(sender?.sender_type),
-    bodyContent: asLarkString(asLarkRecord(rec.body)?.content)
+    bodyContent: asLarkString(asLarkRecord(rec.body)?.content),
+    ...(mentions.length > 0 ? { mentions } : {})
   }
 }
 

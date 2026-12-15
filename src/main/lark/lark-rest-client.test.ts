@@ -525,4 +525,58 @@ describe('LarkRestClient', () => {
       vi.useRealTimers()
     }
   })
+
+  it('fetches multi-item merge_forward payloads via getMessageItems and returns the first item via getMessage', async () => {
+    const server = await startMockServer((req, _body, res) => {
+      if (req.url === '/open-apis/auth/v3/tenant_access_token/internal') {
+        sendJson(res, 200, { code: 0, tenant_access_token: 'tok_msg', expire: 7200 })
+        return
+      }
+      if (req.url === '/open-apis/im/v1/messages/om_mf_1') {
+        sendJson(res, 200, {
+          code: 0,
+          data: {
+            items: [
+              {
+                message_id: 'om_mf_1',
+                msg_type: 'merge_forward',
+                body: { content: 'Merged and Forwarded Message' }
+              },
+              {
+                message_id: 'om_sub_1',
+                upper_message_id: 'om_mf_1',
+                msg_type: 'text',
+                create_time: '1700000001000',
+                sender: { id: 'ou_alice', sender_type: 'user' },
+                body: { content: JSON.stringify({ text: 'hello' }) },
+                mentions: [{ key: '@_user_1', id: { open_id: 'ou_bot' }, name: 'Scout' }]
+              }
+            ]
+          }
+        })
+        return
+      }
+      sendJson(res, 404, { code: 404, msg: 'not found' })
+    })
+    closers.push(server.close)
+    const client = new LarkRestClient({
+      appId: 'cli_testapp00000001',
+      appSecret: 'sec_test_1',
+      region: 'feishu',
+      baseUrl: server.baseUrl,
+      sleep: async () => {}
+    })
+
+    const items = await client.getMessageItems('om_mf_1')
+    expect(items).toHaveLength(2)
+    expect(items[0]).toMatchObject({ messageId: 'om_mf_1', msgType: 'merge_forward' })
+    expect(items[1]).toMatchObject({
+      messageId: 'om_sub_1',
+      upperMessageId: 'om_mf_1',
+      senderId: 'ou_alice',
+      mentions: [{ key: '@_user_1', openId: 'ou_bot', name: 'Scout' }]
+    })
+    const single = await client.getMessage('om_mf_1')
+    expect(single?.messageId).toBe('om_mf_1')
+  })
 })

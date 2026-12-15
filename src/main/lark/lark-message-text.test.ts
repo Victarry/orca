@@ -13,11 +13,20 @@ describe('extractLarkMessageText', () => {
   })
 
   it.each([
-    ['interactive', '{"title":"Deploy","elements":[[{"tag":"text","text":"ship it"}]]}'],
     ['share_chat', '{"chat_id":"oc_fixture"}'],
     ['location', '{"name":"Office","longitude":"0","latitude":"0"}']
   ])('keeps readable %s content for the agent', (type, content) => {
     expect(extractLarkMessageText(type, content, [])).toBe(content)
+  })
+
+  it('extracts readable text from flattened interactive cards', () => {
+    expect(
+      extractLarkMessageText(
+        'interactive',
+        '{"title":"Deploy","elements":[[{"tag":"text","text":"ship it"}]]}',
+        []
+      )
+    ).toBe('Deploy\n\nship it')
   })
 
   it('removes only the complete bot mention key and keeps line breaks', () => {
@@ -207,6 +216,146 @@ describe('parseLarkInboundMessage', () => {
     expect(parseLarkInboundMessage('post', flat, [])).toEqual({
       text: 'Specs\nSee figure',
       attachments: [{ kind: 'image', fileKey: 'img_v3_flat', resourceType: 'image' }],
+      unsupportedOnly: false
+    })
+  })
+
+  it('parses Feishu flattened interactive cards (Shape A) with links, mentions, images, and buttons', () => {
+    const gitlabCard = JSON.stringify({
+      title: 'Pipeline #4821 failed',
+      elements: [
+        [{ tag: 'text', text: 'Project: orca / branch: main' }],
+        [
+          { tag: 'text', text: 'Job: ' },
+          { tag: 'a', text: 'unit-tests', href: 'https://gitlab.example.com/jobs/4821' }
+        ],
+        [
+          { tag: 'at', user_id: 'ou_alice', user_name: 'Alice' },
+          { tag: 'text', text: ' please investigate' }
+        ],
+        [{ tag: 'hr' }],
+        [{ tag: 'img', image_key: 'img_v2_err', alt: { content: 'trace' } }],
+        [{ tag: 'button', text: 'Open Pipeline', url: 'https://gitlab.example.com/p/4821' }]
+      ]
+    })
+    const parsed = parseLarkInboundMessage('interactive', gitlabCard, [])
+    expect(parsed.unsupportedOnly).toBe(false)
+    expect(parsed.attachments).toEqual([])
+    expect(parsed.text).toBe(
+      [
+        'Pipeline #4821 failed',
+        'Project: orca / branch: main',
+        'Job: [unit-tests](https://gitlab.example.com/jobs/4821)',
+        '@Alice please investigate',
+        '[image: trace]',
+        '[Open Pipeline](https://gitlab.example.com/p/4821)'
+      ].join('\n\n')
+    )
+  })
+
+  it('parses Card JSON 1.0 and 2.0 interactive cards with fields, columns, collapsible panels, notes, and actions', () => {
+    const card1 = JSON.stringify({
+      header: {
+        title: { tag: 'plain_text', content: 'Prod Alert' },
+        subtitle: { tag: 'plain_text', content: 'us-east-1' }
+      },
+      elements: [
+        { tag: 'markdown', content: '**OOMKilled** on `api-1`' },
+        {
+          tag: 'div',
+          text: { tag: 'lark_md', content: 'Container restarted 3 times' },
+          fields: [
+            { is_short: true, text: { tag: 'lark_md', content: '**Service**\napi' } },
+            { is_short: true, text: { tag: 'lark_md', content: '**Exit Code**\n137' } }
+          ]
+        },
+        {
+          tag: 'column_set',
+          columns: [
+            { tag: 'column', elements: [{ tag: 'markdown', content: 'Left Col' }] },
+            { tag: 'column', elements: [{ tag: 'markdown', content: 'Right Col' }] }
+          ]
+        },
+        { tag: 'hr' },
+        { tag: 'note', elements: [{ tag: 'plain_text', content: 'Alertmanager' }] },
+        {
+          tag: 'action',
+          actions: [
+            {
+              tag: 'button',
+              text: { tag: 'plain_text', content: 'View Logs' },
+              multi_url: { url: 'https://logs.example.com/1' }
+            }
+          ]
+        }
+      ]
+    })
+    const parsed1 = parseLarkInboundMessage('interactive', card1, [])
+    expect(parsed1.text).toContain('Prod Alert')
+    expect(parsed1.text).toContain('us-east-1')
+    expect(parsed1.text).toContain('**OOMKilled** on `api-1`')
+    expect(parsed1.text).toContain('**Service**\napi\n**Exit Code**\n137')
+    expect(parsed1.text).toContain('Left Col')
+    expect(parsed1.text).toContain('Right Col')
+    expect(parsed1.text).toContain('Alertmanager')
+    expect(parsed1.text).toContain('[View Logs](https://logs.example.com/1)')
+
+    const card2 = JSON.stringify({
+      schema: '2.0',
+      header: { title: { tag: 'plain_text', content: 'Build Summary' } },
+      body: {
+        elements: [
+          {
+            tag: 'collapsible_panel',
+            header: { title: { tag: 'plain_text', content: 'Error Trace' } },
+            elements: [{ tag: 'markdown', content: 'TypeError: undefined is not a function' }]
+          },
+          {
+            tag: 'table',
+            columns: [
+              { name: 'pkg', display_name: 'Package' },
+              { name: 'status', display_name: 'Status' }
+            ],
+            rows: [{ pkg: 'core', status: 'failed' }]
+          },
+          {
+            tag: 'button',
+            text: { tag: 'plain_text', content: 'Inspect' },
+            behaviors: [{ type: 'open_url', default_url: 'https://ci.example.com/run/9' }]
+          }
+        ]
+      }
+    })
+    const parsed2 = parseLarkInboundMessage('interactive', card2, [])
+    expect(parsed2.text).toContain('Build Summary')
+    expect(parsed2.text).toContain('Error Trace')
+    expect(parsed2.text).toContain('TypeError: undefined is not a function')
+    expect(parsed2.text).toContain('Package: core | Status: failed')
+    expect(parsed2.text).toContain('[Inspect](https://ci.example.com/run/9)')
+  })
+
+  it('gracefully falls back for malformed/empty interactive payloads, caps >24 KiB cards, and recognizes merge_forward', () => {
+    expect(parseLarkInboundMessage('interactive', 'not valid json {', [])).toEqual({
+      text: 'not valid json {',
+      attachments: [],
+      unsupportedOnly: false
+    })
+    expect(parseLarkInboundMessage('interactive', '{}', [])).toEqual({
+      text: '{}',
+      attachments: [],
+      unsupportedOnly: false
+    })
+    const huge = JSON.stringify({
+      title: 'Huge',
+      elements: [[{ tag: 'text', text: 'x'.repeat(30_000) }]]
+    })
+    const hugeParsed = parseLarkInboundMessage('interactive', huge, [])
+    expect(hugeParsed.text.length).toBeLessThanOrEqual(24 * 1024)
+    expect(hugeParsed.text).toContain('... [truncated]')
+
+    expect(parseLarkInboundMessage('merge_forward', 'Merged and Forwarded Message', [])).toEqual({
+      text: '[Merged and forwarded messages]',
+      attachments: [],
       unsupportedOnly: false
     })
   })

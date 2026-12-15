@@ -188,8 +188,10 @@ export async function openLarkGroupThread(
   client: LarkRestClient,
   routed: LarkRoutedMessage,
   replyInThreadDisabled: Set<string>
-): Promise<{ threadId: string; statusMessageId?: string }> {
-  const provisionalExternalId = larkConversationExternalId(routed.app.appId, routed.event.messageId)
+): Promise<{ threadId: string; rootMessageId: string; statusMessageId?: string }> {
+  const anchorRootMessageId = routed.event.rootId || routed.event.messageId
+  const provisionalContainerId = routed.event.threadId ?? anchorRootMessageId
+  const provisionalExternalId = larkConversationExternalId(routed.app.appId, provisionalContainerId)
   const buildInitialCard = (externalId: string) =>
     buildStatusCard({
       statusText: 'Thinking…',
@@ -200,7 +202,7 @@ export async function openLarkGroupThread(
   const res = await replyPreferringThread(
     (replyInThread) =>
       client.replyMessage({
-        messageId: routed.event.messageId,
+        messageId: anchorRootMessageId,
         msgType: 'interactive',
         content: buildInitialCard(provisionalExternalId),
         replyInThread
@@ -209,16 +211,16 @@ export async function openLarkGroupThread(
     routed.app.appId,
     routed.event.chatId
   )
-  const threadId = res.threadId ?? routed.event.messageId
+  const threadId = res.threadId ?? routed.event.threadId ?? anchorRootMessageId
   const statusMessageId = res.messageId || undefined
   // Patch the initial card immediately when the platform minted a distinct threadId so Stop matches at t=0.
-  if (statusMessageId && threadId !== routed.event.messageId) {
+  if (statusMessageId && threadId !== provisionalContainerId) {
     const canonicalExternalId = larkConversationExternalId(routed.app.appId, threadId)
     await client
       .patchCardMessage(statusMessageId, buildInitialCard(canonicalExternalId))
       .catch(() => undefined)
   }
-  return { threadId, statusMessageId }
+  return { threadId, rootMessageId: anchorRootMessageId, statusMessageId }
 }
 
 export async function postLarkPromptCard(

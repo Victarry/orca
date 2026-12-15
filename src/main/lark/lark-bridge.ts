@@ -10,7 +10,6 @@ import {
   deliverLarkMessage,
   enqueueTurnSlot,
   notifyLarkDispatchFailed,
-  openLarkGroupThread,
   recallAnsweredTurnCards,
   releaseTurnSlot,
   type ActiveLarkTurnUi
@@ -25,7 +24,9 @@ import {
 } from './lark-bridge-seam-events'
 import { buildStatusCard } from './lark-cards'
 import { LARK_HOST_MAX_CONCURRENT_DOWNLOADS, LarkDownloadLimiter } from './lark-download-limiter'
+import { resolveOrOpenLarkGroupThread } from './lark-group-thread'
 import { prepareOrNotifyLarkInbound, type LarkAttachmentStoreFn } from './lark-inbound-attachments'
+import { expandLarkMergeForward } from './lark-inbound-context'
 import { larkConversationExternalId } from './lark-message-text'
 import { LarkReplyDrainer } from './lark-reply-drainer'
 import type { LarkRestClient } from './lark-rest-client'
@@ -61,6 +62,7 @@ export class LarkBridge {
   private readonly replyInThreadDisabled = new Set<string>()
   private readonly lifecycles: LarkAppLifecycleRegistry
   private readonly conversationQueues = new Map<string, Promise<void>>()
+  private readonly openingThreads = new Map<string, Promise<void>>()
   private readonly downloadLimiter: LarkDownloadLimiter
   readonly drainer: LarkReplyDrainer
   private unwatch: (() => void) | null = null
@@ -133,7 +135,13 @@ export class LarkBridge {
       return Promise.resolve()
     }
     const lifecycle = this.lifecycles.ensure(routed.app.appId, client)
-    const laneKey = `${routed.app.appId}:${routed.event.chatId}:${routed.existingThreadId ?? routed.event.threadId ?? 'p2p'}`
+    const groupLaneId =
+      routed.existingRootMessageId ??
+      routed.event.rootId ??
+      routed.existingThreadId ??
+      routed.event.threadId ??
+      routed.event.messageId
+    const laneKey = `${routed.app.appId}:${routed.event.chatId}:${routed.isGroup ? groupLaneId : 'p2p'}`
     const prev = this.conversationQueues.get(laneKey) ?? Promise.resolve()
     const task = prev
       .catch(() => undefined)
@@ -164,13 +172,18 @@ export class LarkBridge {
       return
     }
     const host = this.deps.host()
-    const inboundText = await prepareOrNotifyLarkInbound(client, routed, {
-      storeFile: this.deps.storeFile,
-      ensureHostChat: () => host.chat?.ensure(),
-      now: this.now,
-      signal: lifecycle.controller.signal,
-      acquireDownloadSlot: (signal) => this.downloadLimiter.acquire(signal)
-    })
+    let inboundText =
+      routed.event.msgType === 'merge_forward'
+        ? await expandLarkMergeForward(client, routed.event.messageId, {
+            botOpenId: routed.app.botOpenId
+          })
+        : await prepareOrNotifyLarkInbound(client, routed, {
+            storeFile: this.deps.storeFile,
+            ensureHostChat: () => host.chat?.ensure(),
+            now: this.now,
+            signal: lifecycle.controller.signal,
+            acquireDownloadSlot: (signal) => this.downloadLimiter.acquire(signal)
+          })
     if (inboundText === null || !this.lifecycles.isStillActive(routed, lifecycle, client)) {
       return
     }
@@ -180,24 +193,27 @@ export class LarkBridge {
     let containerId = routed.event.chatId
     let statusMessageId: string | undefined
     let replyToMessageId: string | undefined = routed.event.messageId
-    if (routed.isGroup && routed.existingThreadId) {
-      containerId = routed.existingThreadId
-      replyToMessageId = routed.existingRootMessageId ?? routed.event.messageId
-    } else if (routed.isGroup) {
-      const opened = await openLarkGroupThread(client, routed, this.replyInThreadDisabled)
-      if (!this.lifecycles.isStillActive(routed, lifecycle, client)) {
+    if (routed.isGroup) {
+      const resolved = await resolveOrOpenLarkGroupThread({
+        routed,
+        client,
+        stateStore: this.deps.stateStore,
+        replyInThreadDisabled: this.replyInThreadDisabled,
+        openingThreads: this.openingThreads,
+        isStillActive: () => this.lifecycles.isStillActive(routed, lifecycle, client),
+        now: this.now
+      })
+      if (!resolved) {
         return
       }
-      containerId = opened.threadId
-      statusMessageId = opened.statusMessageId
-      this.deps.stateStore.upsertThread({
-        appId: routed.app.appId,
-        threadId: opened.threadId,
-        rootMessageId: routed.event.messageId,
-        chatId: routed.event.chatId,
-        botId: routed.bot.id,
-        now: this.now()
-      })
+      containerId = resolved.threadId
+      replyToMessageId = resolved.rootMessageId
+      statusMessageId = resolved.statusMessageId
+      if (resolved.rootContext) {
+        inboundText = inboundText
+          ? `${resolved.rootContext}\n\n${inboundText}`
+          : resolved.rootContext
+      }
     }
 
     const externalId = larkConversationExternalId(routed.app.appId, containerId)
