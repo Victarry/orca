@@ -184,13 +184,14 @@ export async function resolveAndGuardLarkDestination(input: {
     if (!thread) {
       throw new Error(`Unknown Feishu / Lark thread "${target.threadId}" for app "${app.appId}".`)
     }
+    const replyTarget = thread.replyMessageId ?? thread.rootMessageId
     return {
       kind: 'thread',
       receiveIdType: 'reply',
-      receiveId: thread.rootMessageId,
+      receiveId: replyTarget,
       chatId: thread.chatId,
       threadId: thread.threadId,
-      replyToMessageId: thread.rootMessageId,
+      replyToMessageId: replyTarget,
       strictThread: true,
       label: `thread ${thread.threadId}`
     }

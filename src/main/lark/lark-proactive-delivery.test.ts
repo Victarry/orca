@@ -683,4 +683,50 @@ describe('deliverLarkProactive', () => {
     expect(recovered.messageIds).toEqual(['om_card_1', 'om_att_0', 'om_att_1'])
     expect(recovered.uploadedFiles.map((f) => f.messageId)).toEqual(['om_att_0', 'om_att_1'])
   })
+
+  it('uses replyMessageId instead of withdrawn rootMessageId for proactive thread sends (R2 P1 #2)', async () => {
+    const client = makeFakeClient()
+    const host = makeHost([makeAppState()], { [APP_1]: client })
+    host.stateStore.upsertThread({
+      appId: APP_1,
+      threadId: 'omt_withdrawn_1',
+      rootMessageId: 'om_withdrawn_root',
+      replyMessageId: 'om_visible_q',
+      chatId: 'oc_joined_1',
+      botId: 'bot-1'
+    })
+    client.replyMessage.mockImplementation(async (params: { messageId: string }) => {
+      if (params.messageId === 'om_withdrawn_root') {
+        throw new LarkApiError({
+          path: '/open-apis/im/v1/messages/om_withdrawn_root/reply',
+          httpStatus: 400,
+          code: 230011,
+          apiMessage: 'message withdrawn'
+        })
+      }
+      return { messageId: 'om_sent_to_q', threadId: 'omt_withdrawn_1' }
+    })
+
+    const res = await deliverLarkProactive({
+      runtime: makeLookAroundRuntime('normal'),
+      host,
+      bot: makeBot(),
+      target: 'omt_withdrawn_1',
+      text: 'Proactive thread update',
+      callerSessionId: 'sess-1',
+      readTurn: vi.fn(async () => ({ turn: makeOwnerTurn(), conversation: null }))
+    })
+
+    expect(res.receiveIdType).toBe('reply')
+    expect(res.receiveId).toBe('om_visible_q')
+    expect(res.threadId).toBe('omt_withdrawn_1')
+    expect(res.messageIds).toEqual(['om_sent_to_q'])
+    expect(client.replyMessage).toHaveBeenCalledTimes(1)
+    expect(client.replyMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'om_visible_q', replyInThread: true })
+    )
+    expect(client.replyMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'om_withdrawn_root' })
+    )
+  })
 })

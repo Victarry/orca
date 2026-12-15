@@ -9,12 +9,15 @@ import {
   LarkCredentialStore,
   type LarkAppCredential
 } from './lark-credential-store'
-import { hasMissingBoundLarkApps, LarkHostRetryScheduler } from './lark-host-retry'
+import { LarkHostRetryScheduler } from './lark-host-retry'
 import {
   buildLarkAppRuntimeState,
   completeLarkOwnerPairing,
+  forgetLarkBotApps,
   isLarkRoutedStillAuthorized,
+  LarkAppVersionTracker,
   mergeFreshLarkCredential,
+  syncLarkSavedApps,
   type LarkAppRuntimeState,
   type LarkHostServiceDeps
 } from './lark-host-service-types'
@@ -36,7 +39,7 @@ export class LarkHostService {
   private readonly deps: LarkHostServiceDeps
   private readonly isEnabled: () => boolean
   private readonly appsCache = new Map<string, LarkAppCredential>()
-  private readonly appConfigRevision = new Map<string, number>()
+  private readonly versions = new LarkAppVersionTracker()
   private readonly clients = new Map<string, LarkRestClient>()
   private readonly retries: LarkHostRetryScheduler
   private unwatchSwitch: (() => void) | null = null
@@ -162,37 +165,35 @@ export class LarkHostService {
       this.stateLoaded = true
       await this.stateStore.load()
     }
-    const apps = await this.credentialStore.listApps()
-    const bots = this.deps.getBots()
-    const validBotIds = new Set(bots.map((b) => b.id))
-    const loadedAppIds = new Set<string>()
-    for (const app of apps) {
-      if (validBotIds.has(app.botId)) {
-        loadedAppIds.add(app.appId)
-        await this.connectAppWithRetry(app)
-      }
-    }
-    if (hasMissingBoundLarkApps(bots, loadedAppIds)) {
-      this.retries.scheduleSync(() => this.syncSavedApps())
-    } else {
-      this.retries.resetSync()
-    }
+    await syncLarkSavedApps({
+      credentialStore: this.credentialStore,
+      getBots: this.deps.getBots,
+      retries: this.retries,
+      connectAppWithRetry: (app) => this.connectAppWithRetry(app),
+      resync: () => this.syncSavedApps()
+    })
   }
 
   async connectAppWithRetry(credential: LarkAppCredential): Promise<boolean> {
     if (!this.isEnabled()) {
       return false
     }
+    const gen = this.versions.lifecycleOf(credential.appId)
     try {
       return await this.connectApp(credential)
     } catch (error: unknown) {
+      if (this.versions.lifecycleOf(credential.appId) !== gen) {
+        return false
+      }
       console.warn('[lark] failed to connect app; scheduling retry', {
         appId: credential.appId,
         error
       })
       this.retries.scheduleConnect(
         credential,
-        () => this.appsCache.has(credential.appId),
+        () =>
+          this.appsCache.has(credential.appId) &&
+          this.versions.lifecycleOf(credential.appId) === gen,
         () => this.connectAppWithRetry(credential)
       )
       return false
@@ -204,12 +205,14 @@ export class LarkHostService {
       return false
     }
     const { appId, appSecret, region } = credential
-    const revBefore = this.appConfigRevision.get(appId) ?? 0
-    const latest = await this.credentialStore.getApp(appId).catch(() => null)
-    if (this.closed || !this.isEnabled()) {
+    const gen = this.versions.lifecycleOf(appId)
+    const revBefore = this.versions.configOf(appId)
+    const latest = await this.credentialStore.getApp(appId)
+    const stale = () => this.closed || !this.isEnabled() || this.versions.lifecycleOf(appId) !== gen
+    if (!latest || stale()) {
       return false
     }
-    const revChanged = (this.appConfigRevision.get(appId) ?? 0) !== revBefore
+    const revChanged = this.versions.configOf(appId) !== revBefore
     const effective = mergeFreshLarkCredential(
       credential,
       latest,
@@ -234,6 +237,10 @@ export class LarkHostService {
       region,
       domainOverride: baseUrl
     })
+    if (stale()) {
+      this.wsManager.disconnectApp(appId)
+      return false
+    }
     this.retries.resetConnect(appId)
     void this.bridge.drainReplies(appId)
     return started
@@ -244,24 +251,17 @@ export class LarkHostService {
     if (options.deleteCredentials) {
       await this.credentialStore.deleteApp(appId)
       this.stateStore.purgeApp(appId)
+      this.teardownAppMemory(appId)
     }
   }
 
-  async forgetBot(botId: string): Promise<string[]> {
-    const activeIds = [...this.appsCache.values()].flatMap((e) =>
-      e.botId === botId ? [e.appId] : []
-    )
-    activeIds.forEach((appId) => this.teardownAppMemory(appId))
-    let storedIds: string[] = []
-    try {
-      storedIds = await this.credentialStore.deleteAppsForBot(botId)
-    } finally {
-      for (const appId of new Set([...activeIds, ...storedIds])) {
-        this.teardownAppMemory(appId)
-        this.stateStore.purgeApp(appId)
-      }
-    }
-    return [...new Set([...activeIds, ...storedIds])]
+  forgetBot(botId: string): Promise<string[]> {
+    return forgetLarkBotApps(botId, {
+      appsCache: this.appsCache,
+      credentialStore: this.credentialStore,
+      stateStore: this.stateStore,
+      teardownAppMemory: (appId) => this.teardownAppMemory(appId)
+    })
   }
 
   getRestClient(appId: string): LarkRestClient | null {
@@ -271,7 +271,7 @@ export class LarkHostService {
   async setAutoReplyChatIds(appId: string, chatIds: readonly string[]) {
     const updated = await this.credentialStore.updateApp(appId, { autoReplyChatIds: [...chatIds] })
     if (updated) {
-      this.appConfigRevision.set(appId, (this.appConfigRevision.get(appId) ?? 0) + 1)
+      this.versions.bumpConfig(appId)
       if (this.appsCache.has(appId)) {
         this.appsCache.set(appId, updated)
       }
@@ -295,21 +295,21 @@ export class LarkHostService {
   }
 
   private teardownAppMemory(appId: string): void {
+    this.versions.bumpLifecycle(appId)
     this.retries.resetConnect(appId)
     this.wsManager.disconnectApp(appId)
     this.appsCache.delete(appId)
-    this.appConfigRevision.delete(appId)
     this.clients.delete(appId)
     this.router.clearAppMemory(appId)
     this.bridge.clearApp(appId)
   }
 
   private pauseAll(): void {
+    this.versions.bumpAllLifecycles([...this.appsCache.keys(), ...this.clients.keys()])
     this.retries.clearAll()
     this.wsManager.disconnectAll()
     this.bridge.stopWatching()
     this.appsCache.clear()
-    this.appConfigRevision.clear()
     this.clients.clear()
     clearAllStagedLarkOutboundUploads()
   }

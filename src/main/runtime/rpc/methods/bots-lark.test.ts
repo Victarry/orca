@@ -742,4 +742,76 @@ describe('BOT_LARK_METHODS', () => {
     expect(dispatchSpy.mock.calls[0]?.[0].event.chatId).toBe('oc_win3')
     warn.mockRestore()
   })
+
+  it('R2 P1 #1: aborts an in-flight reconnect when bots.lark.disconnect removes the app concurrently (no stored app, no WS, no REST client)', async () => {
+    process.env.ORCA_TEST_LARK_CONNECTOR = '1'
+    await host.start()
+
+    const saved = await store.saveApp({
+      appId: APP_ID,
+      appSecret: APP_SECRET,
+      region: 'feishu',
+      botId: 'bot-scout',
+      ownerOpenId: 'ou_owner_maya',
+      botOpenId: 'ou_bot_scout',
+      botName: 'Scout',
+      groupMsgStatus: 'active',
+      autoReplyChatIds: ['oc_topic_1']
+    })
+    bots = [makeBot([{ appId: APP_ID, region: 'feishu' }])]
+
+    // Pause connectApp's getApp read while bots.lark.disconnect completes teardown + deleteCredentials.
+    let enteredConnectGetApp!: () => void
+    const connectGetAppEntered = new Promise<void>((r) => {
+      enteredConnectGetApp = r
+    })
+    let releaseConnectGetApp!: () => void
+    const connectGetAppGate = new Promise<void>((r) => {
+      releaseConnectGetApp = r
+    })
+    const origGetApp = store.getApp.bind(store)
+    let firstGetApp = true
+    vi.spyOn(store, 'getApp').mockImplementation(async (id: string) => {
+      if (id === APP_ID && firstGetApp) {
+        firstGetApp = false
+        enteredConnectGetApp()
+        await connectGetAppGate
+      }
+      return origGetApp(id)
+    })
+
+    const wsConnectSpy = vi.spyOn(host.wsManager, 'connectApp').mockResolvedValue(true)
+    const connectPromise = host.connectAppWithRetry(saved)
+    await connectGetAppEntered
+
+    // Disconnect runs concurrently while connectApp is awaiting credentialStore.getApp.
+    const disconnectPromise = callMethod(
+      'bots.lark.disconnect',
+      { botId: 'bot-scout', appId: APP_ID },
+      ctx
+    )
+    releaseConnectGetApp()
+
+    const [connectResult, disconnectResult] = await Promise.all([connectPromise, disconnectPromise])
+    expect(connectResult).toBe(false)
+    expect(disconnectResult).toEqual({ ok: true, value: undefined })
+
+    // Storage has no App, WS never connected, runtime has no REST client, and router drops inbound messages.
+    expect(await store.getApp(APP_ID)).toBeNull()
+    expect(wsConnectSpy).not.toHaveBeenCalled()
+    expect(host.getRestClient(APP_ID)).toBeNull()
+    const dispatchSpy = vi.spyOn(host.bridge, 'dispatchInbound').mockResolvedValue(undefined)
+    await host.router.handleMessage({
+      appId: APP_ID,
+      messageId: 'om_after_disconnect',
+      chatId: 'oc_topic_1',
+      chatType: 'group',
+      msgType: 'text',
+      content: JSON.stringify({ text: 'must not route after disconnect' }),
+      senderOpenId: 'ou_owner_maya',
+      senderType: 'user',
+      mentions: []
+    })
+    expect(dispatchSpy).not.toHaveBeenCalled()
+  })
 })

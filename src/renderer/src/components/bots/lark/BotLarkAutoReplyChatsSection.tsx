@@ -64,21 +64,27 @@ export function BotLarkAutoReplyChatsSection({
   const [saving, setSaving] = useState(false)
   const [manualChatId, setManualChatId] = useState('')
   const [reloadToken, setReloadToken] = useState(0)
-  const [savedOverride, setSavedOverride] = useState<{
+  const [pendingSaved, setPendingSaved] = useState<{
     scopeKey: string
+    basePropKey: string
     ids: string[]
-    savedKey: string
-    supersededKeys: readonly string[]
   } | null>(null)
 
   const scopeKey = `${hostId}\0${appId}`
   const propChatIds = Array.isArray(autoReplyChatIds) ? dedupeChatIds(autoReplyChatIds) : []
   const propKey = propChatIds.join('\0')
-  const useOverride =
-    savedOverride !== null &&
-    savedOverride.scopeKey === scopeKey &&
-    (propKey === savedOverride.savedKey || savedOverride.supersededKeys.includes(propKey))
-  const currentChatIds = useOverride ? savedOverride.ids : propChatIds
+  if (
+    pendingSaved !== null &&
+    (pendingSaved.scopeKey !== scopeKey || propKey !== pendingSaved.basePropKey)
+  ) {
+    setPendingSaved(null)
+  }
+  const currentChatIds =
+    pendingSaved !== null &&
+    pendingSaved.scopeKey === scopeKey &&
+    propKey === pendingSaved.basePropKey
+      ? pendingSaved.ids
+      : propChatIds
 
   useEffect(() => {
     if (!canFetchChats) {
@@ -125,7 +131,6 @@ export function BotLarkAutoReplyChatsSection({
 
   const persist = (nextChatIds: readonly string[]): Promise<boolean> => {
     const normalized = dedupeChatIds(nextChatIds)
-    const priorKey = currentChatIds.join('\0')
     return runWithSavingFlag(setSaving, async () => {
       try {
         const res = await botLarkCalls(hostId).setAutoReplyChats({ appId, chatIds: normalized })
@@ -139,19 +144,11 @@ export function BotLarkAutoReplyChatsSection({
           return false
         }
         const authoritative = dedupeChatIds(res.value.autoReplyChatIds)
-        const savedKey = authoritative.join('\0')
-        setSavedOverride((prev) => {
-          const priorKeys =
-            prev && prev.scopeKey === scopeKey
-              ? [...prev.supersededKeys, prev.savedKey, propKey, priorKey]
-              : [propKey, priorKey]
-          return {
-            scopeKey,
-            ids: authoritative,
-            savedKey,
-            supersededKeys: [...new Set(priorKeys)].filter((key) => key !== savedKey)
-          }
-        })
+        setPendingSaved(
+          authoritative.join('\0') === propKey
+            ? null
+            : { scopeKey, basePropKey: propKey, ids: authoritative }
+        )
         void refreshBotLark(hostId)
         return true
       } catch (error: unknown) {

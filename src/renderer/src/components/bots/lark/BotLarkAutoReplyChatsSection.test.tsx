@@ -98,18 +98,85 @@ describe('BotLarkAutoReplyChatsSection', () => {
       })
     )
 
-    // Even if a stale intermediate refresh from Edit 1 lands with ['oc_alerts', 'oc_eng'], oc_manual_99 stays checked!
+    // Once parent confirms the saved value, subsequent external refresh is accepted cleanly.
     rerender(
       <BotLarkAutoReplyChatsSection
         hostId={LOCAL_EXECUTION_HOST_ID}
         appId="cli_a1b2c3d4e5f60001"
         service="Feishu"
-        autoReplyChatIds={['oc_alerts', 'oc_eng']}
+        autoReplyChatIds={['oc_alerts', 'oc_eng', 'oc_manual_99']}
         groupMsgStatus="active"
         canFetchChats
       />
     )
     expect(screen.getByText('oc_manual_99')).toBeTruthy()
+  })
+
+  it('R2 P1 #3: accepts cross-window uncheck reverting to an earlier value ([]) so checking B writes only [B]', async () => {
+    listChatsMock.mockResolvedValue({
+      ok: true,
+      value: {
+        chats: [
+          { chatId: 'oc_a', name: 'Group A' },
+          { chatId: 'oc_b', name: 'Group B' }
+        ]
+      }
+    })
+
+    const { rerender } = render(
+      <BotLarkAutoReplyChatsSection
+        hostId={LOCAL_EXECUTION_HOST_ID}
+        appId="cli_a1b2c3d4e5f60001"
+        service="Feishu"
+        autoReplyChatIds={[]}
+        groupMsgStatus="active"
+        canFetchChats
+      />
+    )
+    expect(await screen.findByText('Group A')).toBeTruthy()
+
+    // 1) Window 1 checks Group A -> saves ['oc_a'], then parent confirms ['oc_a'].
+    fireEvent.click(screen.getByRole('checkbox', { name: /Group A/ }))
+    await waitFor(() =>
+      expect(setAutoReplyChatsMock).toHaveBeenCalledWith({
+        appId: 'cli_a1b2c3d4e5f60001',
+        chatIds: ['oc_a']
+      })
+    )
+    rerender(
+      <BotLarkAutoReplyChatsSection
+        hostId={LOCAL_EXECUTION_HOST_ID}
+        appId="cli_a1b2c3d4e5f60001"
+        service="Feishu"
+        autoReplyChatIds={['oc_a']}
+        groupMsgStatus="active"
+        canFetchChats
+      />
+    )
+
+    // 2) Another window unchecks Group A -> parent refreshes back to historical value [].
+    rerender(
+      <BotLarkAutoReplyChatsSection
+        hostId={LOCAL_EXECUTION_HOST_ID}
+        appId="cli_a1b2c3d4e5f60001"
+        service="Feishu"
+        autoReplyChatIds={[]}
+        groupMsgStatus="active"
+        canFetchChats
+      />
+    )
+    expect(screen.getByRole('checkbox', { name: /Group A/ }).getAttribute('data-state')).toBe(
+      'unchecked'
+    )
+
+    // 3) Window 1 now checks Group B -> MUST write only ['oc_b'], NOT resurrect ['oc_a', 'oc_b']!
+    fireEvent.click(screen.getByRole('checkbox', { name: /Group B/ }))
+    await waitFor(() =>
+      expect(setAutoReplyChatsMock).toHaveBeenLastCalledWith({
+        appId: 'cli_a1b2c3d4e5f60001',
+        chatIds: ['oc_b']
+      })
+    )
   })
 
   it('shows group_msg permission hint when missing and falls back to manual chatId input when listChats fails', async () => {

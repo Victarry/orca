@@ -86,7 +86,9 @@ export async function resolveAndGuardLarkMessageDestination(input: {
       const thread = stateStore.findThread(app.appId, { threadId: nominalTarget.threadId })
       const matchesThread =
         actualThreadId === nominalTarget.threadId ||
-        (thread !== null && thread.rootMessageId === messageId && thread.chatId === actualChatId)
+        (thread !== null &&
+          (thread.rootMessageId === messageId || thread.replyMessageId === messageId) &&
+          thread.chatId === actualChatId)
       if (!matchesThread || (thread && thread.chatId !== actualChatId)) {
         throw new Error(
           `Refused: target thread "${nominalTarget.threadId}" does not match reply-to message "${messageId}" in chat "${actualChatId}".`

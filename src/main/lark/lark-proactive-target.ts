@@ -213,21 +213,23 @@ export function buildLarkContainerDestination(
   containerId: string
 ): ResolvedLarkDestination {
   const thread = stateStore.findThread(appId, { threadId: containerId })
-  return thread
-    ? {
-        kind: 'thread',
-        receiveIdType: 'reply',
-        receiveId: thread.rootMessageId,
-        chatId: thread.chatId,
-        threadId: thread.threadId,
-        replyToMessageId: thread.rootMessageId,
-        label: `Feishu / Lark thread ${thread.threadId}`
-      }
-    : {
-        kind: 'chat',
-        receiveIdType: 'chat_id',
-        receiveId: containerId,
-        chatId: containerId,
-        label: `Feishu / Lark chat ${containerId}`
-      }
+  if (thread) {
+    const replyTarget = thread.replyMessageId ?? thread.rootMessageId
+    return {
+      kind: 'thread',
+      receiveIdType: 'reply',
+      receiveId: replyTarget,
+      chatId: thread.chatId,
+      threadId: thread.threadId,
+      replyToMessageId: replyTarget,
+      label: `Feishu / Lark thread ${thread.threadId}`
+    }
+  }
+  return {
+    kind: 'chat',
+    receiveIdType: 'chat_id',
+    receiveId: containerId,
+    chatId: containerId,
+    label: `Feishu / Lark chat ${containerId}`
+  }
 }

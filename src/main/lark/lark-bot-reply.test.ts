@@ -165,6 +165,54 @@ describe('lark-bot-reply', () => {
     )
   })
 
+  it('R2 P1 #2: routes orca bot reply to thread.replyMessageId (Q) when the logical root (R) is withdrawn/unavailable', async () => {
+    process.env.ORCA_TEST_LARK_CONNECTOR = '1'
+    const stateStore = new LarkStateStore(':memory:')
+    stateStore.upsertThread({
+      appId: APP_ID,
+      threadId: 'omt_withdrawn_grp',
+      rootMessageId: 'om_withdrawn_root',
+      replyMessageId: 'om_visible_trigger_q',
+      chatId: 'oc_grp_1',
+      botId: BOT.id
+    })
+    const client = makeFakeClient()
+    client.replyMessage.mockImplementation(async (input: { messageId: string }) => {
+      if (input.messageId === 'om_withdrawn_root') {
+        throw new Error('withdrawn root should never be targeted')
+      }
+      return { messageId: 'om_reply_q_ok', threadId: 'omt_withdrawn_grp' }
+    })
+    const runtime = makeRuntime(client, stateStore)
+    const target: ReplyTarget = {
+      key: { source: 'lark', externalId: `${APP_ID}:omt_withdrawn_grp` },
+      turnId: 8,
+      worktreeId: WORKTREE_ID,
+      bot: { kind: 'bot', botId: BOT.id },
+      place: 'Release Group'
+    }
+
+    const ctx = await resolveActiveLarkReplyContext(runtime, SESSION_ID, target)
+    expect(ctx?.destination).toMatchObject({
+      kind: 'thread',
+      receiveId: 'om_visible_trigger_q',
+      replyToMessageId: 'om_visible_trigger_q'
+    })
+
+    const res = await replyToLarkTurn(runtime, ctx!, {
+      replyId: 'rep-withdrawn-root-1',
+      text: 'Status update in withdrawn-root topic',
+      sessionId: SESSION_ID
+    })
+    expect(res).toMatchObject({ status: 'posted', place: 'Release Group' })
+    expect(client.replyMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'om_visible_trigger_q', replyInThread: true })
+    )
+    expect(client.replyMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'om_withdrawn_root' })
+    )
+  })
+
   it('allows Home Chat turns woken by Lark and strictly refuses locally typed desktop Home Chat turns', async () => {
     process.env.ORCA_TEST_LARK_CONNECTOR = '1'
     const client = makeFakeClient()
