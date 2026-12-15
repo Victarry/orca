@@ -143,6 +143,7 @@ const originalStore = useAppStore.getState()
 let calls: { host: string; method: string; params: unknown }[]
 let sourceState: BotOfferSourceState | null
 let beforeCreate: Promise<void>
+let destinationChoices: (params: unknown) => unknown
 
 function setHost(mode: 'ready' | 'offline' | 'older' | 'replaced') {
   const status = createCompatibleRuntimeStatusResponse(environment.runtimeId).result
@@ -172,6 +173,10 @@ beforeEach(() => {
   calls = []
   sourceState = null
   beforeCreate = Promise.resolve()
+  destinationChoices = () => ({
+    agents: ['claude'],
+    offer: { botsEnabled: true, accountReady: true, nameTaken: false }
+  })
   const answer = async (host: string, { method, params }: { method: string; params?: unknown }) => {
     calls.push({ host, method, params })
     let result: unknown
@@ -186,10 +191,7 @@ beforeEach(() => {
         result = { agents: [] }
         break
       case 'studio:bots.agentChoices':
-        result = {
-          agents: ['claude'],
-          offer: { botsEnabled: true, accountReady: true, nameTaken: false }
-        }
+        result = destinationChoices(params)
         break
       case 'local:bots.offer.reservation':
         result = sourceState
@@ -442,4 +444,132 @@ it('shows a teammate only Not now, hides create actions, and records their decli
       params: { botId: 'source', sessionId: 'mate-home', text: 'Dismiss' }
     }
   ])
+})
+
+it('accepts a remote offer when the destination is signed out of Orca Cloud', async () => {
+  const user = userEvent.setup()
+  destinationChoices = (params) => ({
+    agents: ['claude'],
+    unavailable: {},
+    ...(params && typeof params === 'object' && 'proposedName' in params
+      ? { offer: { botsEnabled: true, accountReady: false, nameTaken: false } }
+      : {})
+  })
+  card({
+    ...offer,
+    proposal: {
+      ...offer.proposal,
+      launch: { model: 'claude-sonnet-4-6', options: { effort: 'high' } },
+      watches: 'Feishu alerts',
+      does: 'Summarizes incidents',
+      reports: 'Daily digest'
+    }
+  })
+
+  expect(screen.getByText('Studio server')).toBeTruthy()
+  expect(screen.getByText('Ledger')).toBeTruthy()
+  expect(screen.getByText('Reconcile the fixtures.')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Details of Ledger' }))
+  expect(screen.getByText('Feishu alerts')).toBeTruthy()
+  expect(screen.getByText('Summarizes incidents')).toBeTruthy()
+  expect(screen.getByText('Daily digest')).toBeTruthy()
+
+  const create = screen.getByRole<HTMLButtonElement>('button', { name: 'Create bot' })
+  await waitFor(() => expect(create.disabled).toBe(false))
+  fireEvent.click(create)
+
+  expect((await screen.findByRole('button', { name: 'Open Ledger' })).textContent).toBe('Open')
+  expect(
+    calls
+      .filter(
+        ({ method }) => method.startsWith('bots.offer.') && method !== 'bots.offer.reservation'
+      )
+      .map(({ host, method }) => [host, method])
+  ).toEqual([
+    ['local', 'bots.offer.reserve'],
+    ['studio', 'bots.offer.create'],
+    ['local', 'bots.offer.settle']
+  ])
+  expect(
+    calls.filter(({ host, method }) => host === 'studio' && method === 'bots.agentChoices')
+  ).toContainEqual({
+    host: 'studio',
+    method: 'bots.agentChoices',
+    params: { proposedName: 'Ledger' }
+  })
+})
+
+it('accepts a remote offer against an older signed-out destination that returns empty offer agents', async () => {
+  destinationChoices = (params) =>
+    params && typeof params === 'object' && 'proposedName' in params
+      ? { agents: [], offer: { botsEnabled: true, accountReady: false, nameTaken: false } }
+      : { agents: ['claude'], unavailable: {} }
+  card()
+
+  const create = screen.getByRole<HTMLButtonElement>('button', { name: 'Create bot' })
+  await waitFor(() => expect(create.disabled).toBe(false))
+  fireEvent.click(create)
+
+  expect((await screen.findByRole('button', { name: 'Open Ledger' })).textContent).toBe('Open')
+  expect(
+    calls
+      .filter(
+        ({ method }) => method.startsWith('bots.offer.') && method !== 'bots.offer.reservation'
+      )
+      .map(({ host, method }) => [host, method])
+  ).toEqual([
+    ['local', 'bots.offer.reserve'],
+    ['studio', 'bots.offer.create'],
+    ['local', 'bots.offer.settle']
+  ])
+  const agentChoiceCalls = calls.filter(
+    ({ host, method }) => host === 'studio' && method === 'bots.agentChoices'
+  )
+  expect(agentChoiceCalls.some(({ params }) => params !== undefined)).toBe(true)
+  expect(agentChoiceCalls.some(({ params }) => params === undefined)).toBe(true)
+})
+
+it.each<[string, (params: unknown) => unknown]>([
+  [
+    'bots disabled',
+    () => ({ agents: [], offer: { botsEnabled: false, accountReady: false, nameTaken: false } })
+  ],
+  [
+    'name taken',
+    () => ({ agents: [], offer: { botsEnabled: true, accountReady: false, nameTaken: true } })
+  ],
+  [
+    'agent unavailable on legacy signed-out fallback',
+    (params) =>
+      params && typeof params === 'object' && 'proposedName' in params
+        ? { agents: [], offer: { botsEnabled: true, accountReady: false, nameTaken: false } }
+        : { agents: [], unavailable: { claude: 'not-installed' } }
+  ]
+])('refuses accepting on a signed-out destination when %s', async (_label, choicesHandler) => {
+  destinationChoices = choicesHandler
+  card()
+  const create = screen.getByRole<HTMLButtonElement>('button', { name: 'Create bot' })
+  await waitFor(() => expect(create.disabled).toBe(false))
+  fireEvent.click(create)
+  await waitFor(() =>
+    expect(
+      calls.some(
+        ({ host, method, params }) =>
+          host === 'studio' &&
+          method === 'bots.agentChoices' &&
+          typeof params === 'object' &&
+          params !== null &&
+          'proposedName' in params
+      )
+    ).toBe(true)
+  )
+  await waitFor(() => expect(create.disabled).toBe(false))
+  expect(
+    calls.some(
+      ({ method }) =>
+        method === 'bots.offer.reserve' ||
+        method === 'bots.offer.create' ||
+        method === 'bots.create'
+    )
+  ).toBe(false)
 })

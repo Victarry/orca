@@ -141,9 +141,24 @@ export async function acceptBotOffer(
     unavailable?: Record<string, string>
     offer?: { botsEnabled: boolean; nameTaken: boolean; accountReady: boolean }
   }>(destination, 'bots.agentChoices', { proposedName: create.name })
-  const { offer: ready, agents, unavailable } = choices
-  const agentReady = create.agent && agents.includes(create.agent) && !unavailable?.[create.agent]
-  if (!ready?.botsEnabled || !ready.accountReady || ready.nameTaken || !agentReady) {
+  const { offer: ready } = choices
+  if (!ready?.botsEnabled || ready.nameTaken) {
+    throw botOfferHostError(destination.label)
+  }
+  // Older destination hosts short-circuit `bots.agentChoices({ proposedName })` with `agents: []`
+  // when signed out of Orca Cloud; re-read without `proposedName` to verify the requested agent.
+  const agentChoices =
+    !ready.accountReady && choices.agents.length === 0 && choices.unavailable === undefined
+      ? await offerRpc<{
+          agents: string[]
+          unavailable?: Record<string, string>
+        }>(destination, 'bots.agentChoices', undefined)
+      : choices
+  const agentReady =
+    create.agent &&
+    agentChoices.agents.includes(create.agent) &&
+    !agentChoices.unavailable?.[create.agent]
+  if (!agentReady) {
     throw botOfferHostError(destination.label)
   }
   const state = await offerRpc<BotOfferSourceState>(source, 'bots.offer.reserve', {

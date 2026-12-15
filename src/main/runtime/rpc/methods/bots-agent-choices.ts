@@ -151,7 +151,7 @@ export const BOT_AGENT_CHOICES_METHOD = defineMethod({
       nameTaken: runtime.bots.list().some((bot) => bot.name.toLowerCase() === wanted),
       accountReady: getActivePolicyRefreshState() !== undefined
     }
-    if (!offer.botsEnabled || offer.nameTaken || !offer.accountReady) {
+    if (!offer.botsEnabled || offer.nameTaken) {
       return { agents: [], offer }
     }
     return { ...(await hostBotAgentChoices(runtime)), offer }

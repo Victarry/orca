@@ -5,7 +5,10 @@ import {
   botCreateOfferOf,
   proposalCreateParams
 } from '../../../../shared/bots/bot-proposal'
-import { BOTS_CREATE_RUNTIME_CAPABILITY } from '../../../../shared/bot-runtime-capabilities'
+import {
+  BOTS_CREATE_RUNTIME_CAPABILITY,
+  BOTS_REMOTE_OFFER_ACCEPT_RUNTIME_CAPABILITY
+} from '../../../../shared/bot-runtime-capabilities'
 import { BotAgentChoices } from '../../../../shared/rpc-contract/bots-lifecycle-params'
 import { makeTestBot } from '../../../../shared/bots/bot.test-fixture'
 import { structuredAgentSessionStatusBlock } from '../../../../shared/agent-session/view/structured-agent-session-status-block'
@@ -37,6 +40,11 @@ import { BOT_CREATE_OFFER_METHOD } from './bots-create-offer'
 
 const { appendAgentStart } = vi.hoisted(() => ({
   appendAgentStart: vi.fn<StructuredAgentSessionHost['appendAgentStart']>(async () => true)
+}))
+
+vi.mock('../../../preflight/workspace-agent-detection', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  detectAgentsOnHost: vi.fn(async () => ['claude', 'codex'])
 }))
 
 vi.mock('../../../native-chat/agent-session-wire/host/structured-agent-session-registry', () => ({
@@ -75,6 +83,7 @@ function pairedFixture(
   options: {
     old?: boolean
     legacyNameCheck?: boolean
+    legacySignedOut?: boolean
     unavailable?: boolean
     ambiguous?: boolean
     replace?: boolean
@@ -94,6 +103,24 @@ function pairedFixture(
   vi.spyOn(destinationRuntime.bots, 'list').mockReturnValue(
     options.taken ? [makeTestBot({ name: name.toUpperCase() })] : []
   )
+  vi.spyOn(destinationRuntime, 'requireStore').mockReturnValue(
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: hostBotAgentChoices reads only settings.
+    { getSettings: () => ({}) } as never
+  )
+  vi.spyOn(destinationRuntime, 'subscribeStructuredAgentAvailability').mockImplementation(
+    (read) => {
+      read(
+        ['claude', 'codex'].map((agent) => ({
+          agent,
+          state:
+            options.unavailableAgent && agent === proposer.agent
+              ? ('refused' as const)
+              : ('available' as const)
+        }))
+      )
+      return () => {}
+    }
+  )
   const remote = new RpcDispatcher({
     runtime: destinationRuntime,
     methods: [
@@ -103,7 +130,9 @@ function pairedFixture(
         share: 'not-shared',
         params: null,
         handler: () => ({
-          capabilities: options.old ? [] : [BOTS_CREATE_RUNTIME_CAPABILITY],
+          capabilities: options.old
+            ? []
+            : [BOTS_CREATE_RUNTIME_CAPABILITY, BOTS_REMOTE_OFFER_ACCEPT_RUNTIME_CAPABILITY],
           hostDescriptor: {
             installationId:
               store.environments[0]?.id === initial.id ? installationId : replacementInstallationId
@@ -117,19 +146,31 @@ function pairedFixture(
             permission: 'workspace',
             share: 'not-shared',
             params: options.legacyNameCheck ? null : BotAgentChoices,
-            handler: (params) => ({
-              agents: [proposer.agent],
-              ...(params?.proposedName !== undefined
-                ? {
-                    offer: {
-                      botsEnabled: true,
-                      nameTaken: false,
-                      accountReady: true
-                    }
+            handler: (params) => {
+              if (options.legacySignedOut && params?.proposedName !== undefined) {
+                return {
+                  agents: [],
+                  offer: {
+                    botsEnabled: true,
+                    nameTaken: false,
+                    accountReady: false
                   }
-                : {}),
-              unavailable: options.unavailableAgent ? { [proposer.agent]: 'not-installed' } : {}
-            })
+                }
+              }
+              return {
+                agents: [proposer.agent],
+                ...(params?.proposedName !== undefined
+                  ? {
+                      offer: {
+                        botsEnabled: true,
+                        nameTaken: false,
+                        accountReady: true
+                      }
+                    }
+                  : {}),
+                unavailable: options.unavailableAgent ? { [proposer.agent]: 'not-installed' } : {}
+              }
+            }
           })
     ]
   })
@@ -196,7 +237,7 @@ function pairedFixture(
       },
       { pairedDeviceId }
     )
-  return { offer, methods }
+  return { offer, methods, remote }
 }
 
 function savedStatus() {
@@ -240,6 +281,78 @@ describe('a bot offering to create on a paired server', () => {
     expect(methods).toEqual(['status.get', 'bots.agentChoices'])
   })
 
+  it('allows a remote offer when the destination is signed out of Orca Cloud', async () => {
+    const { offer, methods, remote } = pairedFixture({ signedOut: true })
+    const choices = await remote.dispatch(
+      {
+        id: 'choices',
+        authToken: 'fixture',
+        method: 'bots.agentChoices',
+        params: { proposedName: name }
+      },
+      { pairedDeviceId: 'fixture-device', clientKind: 'runtime' }
+    )
+    expect(choices).toMatchObject({
+      ok: true,
+      result: {
+        agents: expect.arrayContaining(['claude', 'codex']),
+        defaultAgent: expect.any(String),
+        unavailable: expect.any(Object),
+        offer: { botsEnabled: true, nameTaken: false, accountReady: false }
+      }
+    })
+    const launch = { model: 'claude-sonnet-4-6', options: { effort: 'high' } }
+    expect(
+      await offer({
+        on: alias,
+        agent: 'claude',
+        launch,
+        watches: 'Feishu threads',
+        does: 'Triages alerts',
+        reports: 'Daily digest'
+      })
+    ).toMatchObject({
+      ok: true,
+      result: { offered: true, message: expect.stringContaining(alias) }
+    })
+    const body = savedStatus()
+    const payload = JSON.parse(body.providerFrame?.payload.head ?? '')
+    expect(BotCreateOfferSchema.parse(payload)).toMatchObject({
+      proposal: {
+        name,
+        purpose,
+        agent: 'claude',
+        launch,
+        watches: 'Feishu threads',
+        does: 'Triages alerts',
+        reports: 'Daily digest',
+        destination: { installationId, label: alias, version: 1 }
+      }
+    })
+    expect(methods).toEqual(['status.get', 'bots.agentChoices'])
+  })
+
+  it('falls back to reading runnable agents when an older signed-out destination returns empty offer agents', async () => {
+    const { offer, methods } = pairedFixture({ legacySignedOut: true })
+    expect(await offer({ on: alias })).toMatchObject({ ok: true, result: { offered: true } })
+    expect(methods).toEqual(['status.get', 'bots.agentChoices', 'bots.agentChoices'])
+    const body = savedStatus()
+    const payload = JSON.parse(body.providerFrame?.payload.head ?? '')
+    expect(BotCreateOfferSchema.parse(payload)).toMatchObject({
+      proposal: { name, purpose, destination: { installationId, label: alias, version: 1 } }
+    })
+  })
+
+  it('still refuses an unavailable agent on an older signed-out destination', async () => {
+    const { offer, methods } = pairedFixture({ legacySignedOut: true, unavailableAgent: true })
+    expect(await offer({ on: alias })).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_argument', message: expect.stringMatching(/cannot run/i) }
+    })
+    expect(methods).toEqual(['status.get', 'bots.agentChoices', 'bots.agentChoices'])
+    expect(appendAgentStart).not.toHaveBeenCalled()
+  })
+
   it.each<[string, Parameters<typeof pairedFixture>[0], string, RegExp]>([
     ['unknown', {}, 'unknown', /unknown environment/i],
     ['ambiguous', { ambiguous: true }, alias, /ambiguous/i],
@@ -249,7 +362,12 @@ describe('a bot offering to create on a paired server', () => {
     ['replaced', { replace: true }, alias, /pairing.*changed/i],
     ['disabled', { off: true }, alias, /bots.*turned off/i],
     ['without the agent', { unavailableAgent: true }, alias, /cannot run/i],
-    ['signed out', { signedOut: true }, alias, /sign in/i]
+    [
+      'signed out without the agent',
+      { signedOut: true, unavailableAgent: true },
+      alias,
+      /cannot run/i
+    ]
   ])(
     'refuses a destination that is %s without appending a local offer',
     async (_label, options, on, message) => {
@@ -261,6 +379,16 @@ describe('a bot offering to create on a paired server', () => {
       expect(appendAgentStart).not.toHaveBeenCalled()
     }
   )
+
+  it('rejects an invalid --agent on a remote offer before contacting the destination', async () => {
+    const { offer, methods } = pairedFixture()
+    expect(await offer({ on: alias, agent: 'not-an-agent' })).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_argument' }
+    })
+    expect(methods).toEqual([])
+    expect(appendAgentStart).not.toHaveBeenCalled()
+  })
 
   it('reports destination name collisions without appending', async () => {
     const { offer } = pairedFixture({ taken: true })

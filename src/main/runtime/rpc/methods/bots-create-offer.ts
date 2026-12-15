@@ -160,10 +160,16 @@ async function readBotOfferDestination(
     throw new InvalidArgumentError(`Bots are turned off on ${server.name}.`)
   }
   if (!choices.offer.nameTaken) {
-    if (!choices.offer.accountReady) {
-      throw new InvalidArgumentError(`Ask your owner to sign in to Orca on ${server.name} first.`)
-    }
-    if (!choices.agents.includes(agent) || choices.unavailable?.[agent]) {
+    // Older destination hosts short-circuit `bots.agentChoices({ proposedName })` with `agents: []`
+    // when signed out of Orca Cloud; re-read without `proposedName` so the host's runnable agents
+    // are still verified.
+    const agentChoices =
+      !choices.offer.accountReady &&
+      choices.agents.length === 0 &&
+      choices.unavailable === undefined
+        ? await read('bots.agentChoices', OfferDestinationAgents)
+        : choices
+    if (!agentChoices.agents.includes(agent) || agentChoices.unavailable?.[agent]) {
       throw new InvalidArgumentError(
         `${server.name} cannot run ${tuiAgentDisplayName(agent) ?? agent}. Choose an agent available there with --agent.`
       )
