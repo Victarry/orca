@@ -121,7 +121,7 @@ describe('larkConnectorsKeepHostBusy', () => {
       listConnectedAppIds: () => [appId],
       getBotNameForApp: () => 'Scout',
       replyInThreadDisabled: new Set(),
-      recallStatusCard: async () => undefined,
+      claimStatusCards: () => [],
       retryBaseMs: 60_000,
       replyJournal: () => journal
     })

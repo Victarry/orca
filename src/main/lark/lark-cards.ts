@@ -62,6 +62,16 @@ export function buildStatusCard(input: {
   return makeCard(elements)
 }
 
+export function buildTerminalStatusCard(input: {
+  statusText: string
+  footerText?: string
+}): LarkCard2 {
+  return makeCard([
+    { tag: 'markdown', content: input.statusText },
+    ...(input.footerText ? [footerElement(input.footerText)] : [])
+  ])
+}
+
 export function buildPromptCard(input: {
   promptId: string
   kind: 'approval' | 'question'

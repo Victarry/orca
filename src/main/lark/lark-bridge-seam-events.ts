@@ -1,5 +1,8 @@
 // Seam event handling, prompt resolution, and lifecycle-guarded direct delivery for LarkBridge.
-import type { ConnectorContextItem } from '../../shared/connectors/connector-cloud-contract'
+import type {
+  ConnectorContextItem,
+  ConnectorPrompt
+} from '../../shared/connectors/connector-cloud-contract'
 import type {
   ConversationEvent,
   ConversationSnapshot
@@ -9,15 +12,19 @@ import type { ExternalConversationSeam } from '../external-conversations/externa
 import {
   buildConnectorAsker,
   deliverLarkAnswer,
-  postLarkPromptCard,
+  deliverLarkMessage,
   type ActiveLarkTurnUi
 } from './lark-bridge-delivery'
-import { buildResolvedPromptCard, buildStatusCard } from './lark-cards'
+import { buildPromptCard, buildResolvedPromptCard, buildTerminalStatusCard } from './lark-cards'
 import { larkConversationExternalId, parseLarkConversationExternalId } from './lark-message-text'
 import { larkReplyAccount } from './lark-reply-drainer'
 import type { LarkRestClient } from './lark-rest-client'
 import type { LarkPendingPrompt, LarkRoutedMessage, LarkRouter } from './lark-router'
 import type { LarkStateStore } from './lark-state-store'
+import { retryTransientLarkPatch } from './lark-patch-retry'
+import { patchTurnStatusCard } from './lark-status-card-handoff'
+
+const DIRECT_QUIET_MARKER_RE = /^[`*_]*NO_REPLY[`*_.!]*$/
 
 export type LarkBridgeSeamContext = {
   seam: () => ExternalConversationSeam | null
@@ -28,9 +35,12 @@ export type LarkBridgeSeamContext = {
   getClientForTurn?: (appId: string, expectedGeneration?: number) => LarkRestClient | null
   getRouter: () => LarkRouter
   turns: Map<string, ActiveLarkTurnUi[]>
+  /** Hands off an ended `stateOnly` turn's status card to the outbox drainer for in-place PATCH. */
+  handoffStatusCard?: (externalId: string, turn: ActiveLarkTurnUi) => void
   replyInThreadDisabled: Set<string>
   now: () => number
   patchThrottleMs: number
+  patchRetryBaseMs?: number
 }
 
 function resolveTurnClient(
@@ -41,6 +51,48 @@ function resolveTurnClient(
   return ctx.getClientForTurn
     ? ctx.getClientForTurn(appId, expectedGeneration)
     : ctx.getClient(appId)
+}
+
+async function postLarkPromptCard(
+  client: LarkRestClient,
+  turn: ActiveLarkTurnUi,
+  externalId: string,
+  prompt: ConnectorPrompt,
+  replyInThreadDisabled: Set<string>
+): Promise<LarkPendingPrompt | null> {
+  if (prompt.kind === 'unsupported') {
+    return null
+  }
+  const title =
+    prompt.kind === 'approval' ? `Approve ${prompt.tool}` : (prompt.header ?? 'Question')
+  const body = prompt.kind === 'approval' ? (prompt.summary ?? '') : prompt.question
+  const card = buildPromptCard({
+    promptId: prompt.promptId,
+    kind: prompt.kind,
+    title,
+    body,
+    options: prompt.options.map((opt) => ({
+      id: opt.id,
+      label: opt.label,
+      style:
+        opt.id === 'allow' || opt.id === 'approve' ? ('primary' as const) : ('default' as const)
+    })),
+    footerText: turn.botName
+  })
+  const sent = await deliverLarkMessage(client, turn, 'interactive', card, {
+    replyInThreadDisabled
+  }).catch(() => null)
+  return sent?.messageId
+    ? {
+        appId: turn.appId,
+        externalId,
+        promptId: prompt.promptId,
+        kind: prompt.kind,
+        title,
+        openMessageId: sent.messageId,
+        ownerOnly: prompt.kind === 'approval' || prompt.raisedBy === 'orca'
+      }
+    : null
 }
 
 export async function answerLarkBridgePrompt(
@@ -141,23 +193,28 @@ export async function handleLarkBridgeSeamEvent(
     return
   }
   if (event.kind === 'activity') {
-    const cardTurn = queue.at(-1)
+    const cardTurn = queue[0]
     const now = ctx.now()
-    if (!cardTurn?.statusMessageId || now - cardTurn.lastPatchedAt < ctx.patchThrottleMs) {
+    if (
+      !cardTurn ||
+      cardTurn.finalized ||
+      !cardTurn.statusMessageId ||
+      now - cardTurn.lastPatchedAt < ctx.patchThrottleMs
+    ) {
       return
     }
     const client = resolveTurnClient(ctx, cardTurn.appId, cardTurn.appGeneration)
     if (!client) {
       return
     }
-    cardTurn.lastPatchedAt = now
-    const card = buildStatusCard({
-      statusText: event.text ?? 'Working…',
-      botName: cardTurn.botName,
-      canStop: true,
-      stopValue: { action: 'stop', externalId }
-    })
-    await client.patchCardMessage(cardTurn.statusMessageId, card).catch(() => undefined)
+    await patchTurnStatusCard(
+      client,
+      cardTurn,
+      externalId,
+      event.text ?? 'Working…',
+      now,
+      () => resolveTurnClient(ctx, cardTurn.appId, cardTurn.appGeneration) !== null
+    )
     return
   }
   if (event.kind === 'prompt' && !event.answered) {
@@ -179,29 +236,72 @@ export async function handleLarkBridgeSeamEvent(
   }
   if (event.kind === 'turn-ended') {
     const ended = queue.shift()!
+    ended.finalized = true
     if (queue.length === 0) {
       ctx.turns.delete(externalId)
     }
-    const preDeleteClient = resolveTurnClient(ctx, ended.appId, ended.appGeneration)
-    if (!preDeleteClient) {
+    if (event.stateOnly) {
+      if (ended.statusMessageId || ended.pendingCardPromise) {
+        ctx.handoffStatusCard?.(externalId, ended)
+      }
       return
     }
-    if (ended.statusMessageId) {
-      await preDeleteClient.deleteMessage(ended.statusMessageId).catch(() => undefined)
-      ended.statusMessageId = undefined
-    }
-    // Re-verify live app instance & generation AFTER awaiting deleteMessage before delivering body.
     const replyClient = resolveTurnClient(ctx, ended.appId, ended.appGeneration)
     if (!replyClient) {
       return
     }
-    const markdown = !event.stateOnly ? event.lastAssistantMessage?.trim() : undefined
+    const statusMessageId = ended.statusMessageId
+    ended.statusMessageId = undefined
+    const raw = event.lastAssistantMessage?.trim()
+    const markdown = raw && !DIRECT_QUIET_MARKER_RE.test(raw) ? raw : undefined
+    const tookSec = Math.max(1, Math.round((ctx.now() - ended.startedAt) / 1_000))
+    const footerText = `${ended.botName} · Took ${tookSec}s`
+    const isStillActive = () => resolveTurnClient(ctx, ended.appId, ended.appGeneration) !== null
     if (markdown) {
-      const tookSec = Math.max(1, Math.round((ctx.now() - ended.startedAt) / 1_000))
-      await deliverLarkAnswer(replyClient, ended, markdown, `${ended.botName} · Took ${tookSec}s`, {
-        replyInThreadDisabled: ctx.replyInThreadDisabled
-      }).catch((error: unknown) =>
+      let summaryCardDelivered = false
+      let patchFailedPermanently = false
+      await retryTransientLarkPatch(
+        () =>
+          deliverLarkAnswer(replyClient, ended, markdown, footerText, {
+            replyInThreadDisabled: ctx.replyInThreadDisabled,
+            statusMessageId:
+              summaryCardDelivered || patchFailedPermanently ? undefined : statusMessageId,
+            inFlightPatch: ended.inFlightPatch,
+            summaryCardDelivered,
+            onSummaryCardDelivered: () => {
+              summaryCardDelivered = true
+            },
+            onPermanentPatchFailure: () => {
+              patchFailedPermanently = true
+            },
+            isStillActive
+          }),
+        { retryBaseMs: ctx.patchRetryBaseMs, isStillActive }
+      ).catch((error: unknown) =>
         console.warn('[lark-bridge] direct turn-end delivery failed', error)
+      )
+      return
+    }
+    if (statusMessageId) {
+      await ended.inFlightPatch?.catch(() => undefined)
+      const patchClient = resolveTurnClient(ctx, ended.appId, ended.appGeneration)
+      if (!patchClient) {
+        return
+      }
+      const statusText =
+        event.stopReason === 'cancellation' ||
+        event.stopReason === 'interruption' ||
+        event.stopReason === 'superseded'
+          ? 'Stopped.'
+          : event.stopReason === 'failure'
+            ? 'Stopped before answering. Send again to retry.'
+            : 'Done.'
+      const terminalCard = buildTerminalStatusCard({ statusText, footerText })
+      await retryTransientLarkPatch(
+        () => patchClient.patchCardMessage(statusMessageId, terminalCard),
+        { retryBaseMs: ctx.patchRetryBaseMs, isStillActive }
+      ).catch((error: unknown) =>
+        console.warn('[lark-bridge] direct terminal status card patch failed', error)
       )
     }
   }

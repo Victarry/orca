@@ -8,6 +8,7 @@ import type { ExternalConversationHost } from '../external-conversations/externa
 import { ExternalConversationSeam } from '../external-conversations/external-conversation-seam'
 import { LarkBridge } from './lark-bridge'
 import type { LarkAppCredential } from './lark-credential-store'
+import { LarkApiError } from './lark-http-transport'
 import type { LarkRestClient } from './lark-rest-client'
 import type { LarkRoutedMessage, LarkRouter } from './lark-router'
 import { LarkStateStore } from './lark-state-store'
@@ -151,6 +152,7 @@ describe('Item J: final async commit & direct reply unbind/revoke lifecycle guar
     const client = {
       addReaction: vi.fn(async () => ({ reactionId: 'r_1' })),
       sendMessage: vi.fn(async () => ({ messageId: 'om_thinking_1' })),
+      patchCardMessage: vi.fn(async () => {}),
       deleteMessage: vi.fn(async () => {}),
       replyMessage: vi.fn(async () => ({ messageId: 'om_reply_1' }))
     } as unknown as LarkRestClient
@@ -202,17 +204,26 @@ describe('Item J: final async commit & direct reply unbind/revoke lifecycle guar
     seam.dispose('connectors_disabled')
   })
 
-  it('cancels direct turn-ended reply when the app is unbound while awaiting Thinking card deletion', async () => {
+  it('cancels direct turn-ended fallback reply when the app is unbound while awaiting in-place status card PATCH', async () => {
     const dir = makeTempDir()
     const stateStore = new LarkStateStore(join(dir, 'state.json'))
-    const deleteGate = makeDeferred<void>()
+    const patchGate = makeDeferred<void>()
 
     const sendMessageMock = vi.fn(async () => ({ messageId: 'om_status_1' }))
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test client stub implements only methods exercised by turn-ended race.
     const client = {
       addReaction: vi.fn(async () => ({ reactionId: 'r_2' })),
       sendMessage: sendMessageMock,
-      deleteMessage: vi.fn(async () => deleteGate.promise),
+      patchCardMessage: vi.fn(async () => {
+        await patchGate.promise
+        throw new LarkApiError({
+          httpStatus: 400,
+          code: 230072,
+          apiMessage: 'card expired',
+          path: '/open-apis/im/v1/messages/om_status_1'
+        })
+      }),
+      deleteMessage: vi.fn(async () => {}),
       replyMessage: vi.fn(async () => ({ messageId: 'om_reply_should_not_send' }))
     } as unknown as LarkRestClient
     let activeClient: LarkRestClient | null = client
@@ -251,19 +262,22 @@ describe('Item J: final async commit & direct reply unbind/revoke lifecycle guar
       lastAssistantMessage: 'Final answer that must not send after unbind'
     })
 
-    // Wait until bridge enters `await client.deleteMessage(ended.statusMessageId)`.
-    await vi.waitFor(() => expect(client.deleteMessage).toHaveBeenCalledWith('om_status_1'))
+    // Wait until bridge enters `await client.patchCardMessage('om_status_1', ...)`.
+    await vi.waitFor(() =>
+      expect(client.patchCardMessage).toHaveBeenCalledWith('om_status_1', expect.anything())
+    )
 
-    // Unbind the app right inside the await deleteMessage window!
+    // Unbind the app right inside the await patchCardMessage window!
     activeClient = null
     bridge.clearApp(APP_ID)
-    deleteGate.resolve()
-    await deleteGate.promise
+    patchGate.resolve()
+    await patchGate.promise
     for (let i = 0; i < 6; i += 1) {
       await Promise.resolve()
     }
 
-    // Zero direct reply messages sent after unbind!
+    // Zero deleteMessage calls and zero fallback reply messages sent after unbind!
+    expect(client.deleteMessage).not.toHaveBeenCalled()
     expect(client.sendMessage).not.toHaveBeenCalled()
     expect(client.replyMessage).not.toHaveBeenCalled()
   })
