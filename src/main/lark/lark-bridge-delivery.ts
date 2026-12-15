@@ -1,11 +1,12 @@
 // Outbound Card JSON 2.0 and file delivery helpers for LarkBridge.
 import type {
   ConnectorAsker,
+  ConnectorContextItem,
   ConnectorPrompt
 } from '../../shared/connectors/connector-cloud-contract'
-import { buildPromptCard, buildStatusCard, prepareAnswerDelivery } from './lark-cards'
+import { buildPromptCard, prepareAnswerDelivery } from './lark-cards'
 import { LarkApiError } from './lark-http-transport'
-import { larkConversationExternalId, larkMessageRef } from './lark-message-text'
+import { larkMessageRef } from './lark-message-text'
 import type { LarkRestClient } from './lark-rest-client'
 import type { LarkPendingPrompt, LarkRoutedMessage } from './lark-router'
 
@@ -29,7 +30,8 @@ export type ActiveLarkTurnUi = LarkDeliveryTarget & {
 
 export function buildConnectorAsker(
   routed: LarkRoutedMessage,
-  text: string = routed.text
+  text: string = routed.text,
+  extraContext: readonly ConnectorContextItem[] = []
 ): ConnectorAsker {
   return {
     userId: routed.event.senderOpenId,
@@ -38,12 +40,15 @@ export function buildConnectorAsker(
     text,
     messageRef: larkMessageRef(routed.app.appId, routed.event.chatId, routed.event.messageId),
     place: { kind: routed.isGroup ? 'channel' : 'direct_message', id: routed.event.chatId },
-    context: routed.teammateContext.map((line) => ({
-      kind: 'no_access' as const,
-      userId: line.userId,
-      ...(line.name ? { name: line.name } : {}),
-      text: line.text
-    }))
+    context: [
+      ...extraContext,
+      ...routed.teammateContext.map((line) => ({
+        kind: 'no_access' as const,
+        userId: line.userId,
+        ...(line.name ? { name: line.name } : {}),
+        text: line.text
+      }))
+    ]
   }
 }
 
@@ -115,15 +120,24 @@ export async function recallAnsweredTurnCards(
 
 const chatKey = (appId: string, chatId: string): string => `${appId}:${chatId}`
 
+const MESSAGE_UNAVAILABLE_CODES = new Set([230011, 230050])
+
+export const isTargetMessageUnavailableError = (error: unknown): boolean =>
+  error instanceof LarkApiError &&
+  error.httpStatus === 400 &&
+  error.code !== null &&
+  MESSAGE_UNAVAILABLE_CODES.has(error.code)
+
 const isReplyInThreadRejection = (error: unknown): boolean =>
   error instanceof LarkApiError &&
   error.httpStatus >= 400 &&
   error.httpStatus < 500 &&
   error.httpStatus !== 429 &&
-  error.httpStatus !== 401
+  error.httpStatus !== 401 &&
+  !isTargetMessageUnavailableError(error)
 
 /** Prefers reply_in_thread; turns threads off for the chat only once a plain reply to the same root succeeds. */
-async function replyPreferringThread<T>(
+export async function replyPreferringThread<T>(
   reply: (inThread: boolean) => Promise<T>,
   replyInThreadDisabled: Set<string> | undefined,
   appId: string,
@@ -182,45 +196,6 @@ export async function deliverLarkMessage(
     target.appId,
     target.chatId
   )
-}
-
-export async function openLarkGroupThread(
-  client: LarkRestClient,
-  routed: LarkRoutedMessage,
-  replyInThreadDisabled: Set<string>
-): Promise<{ threadId: string; rootMessageId: string; statusMessageId?: string }> {
-  const anchorRootMessageId = routed.event.rootId || routed.event.messageId
-  const provisionalContainerId = routed.event.threadId ?? anchorRootMessageId
-  const provisionalExternalId = larkConversationExternalId(routed.app.appId, provisionalContainerId)
-  const buildInitialCard = (externalId: string) =>
-    buildStatusCard({
-      statusText: 'Thinking…',
-      botName: routed.bot.name,
-      canStop: true,
-      stopValue: { action: 'stop', externalId }
-    })
-  const res = await replyPreferringThread(
-    (replyInThread) =>
-      client.replyMessage({
-        messageId: anchorRootMessageId,
-        msgType: 'interactive',
-        content: buildInitialCard(provisionalExternalId),
-        replyInThread
-      }),
-    replyInThreadDisabled,
-    routed.app.appId,
-    routed.event.chatId
-  )
-  const threadId = res.threadId ?? routed.event.threadId ?? anchorRootMessageId
-  const statusMessageId = res.messageId || undefined
-  // Patch the initial card immediately when the platform minted a distinct threadId so Stop matches at t=0.
-  if (statusMessageId && threadId !== provisionalContainerId) {
-    const canonicalExternalId = larkConversationExternalId(routed.app.appId, threadId)
-    await client
-      .patchCardMessage(statusMessageId, buildInitialCard(canonicalExternalId))
-      .catch(() => undefined)
-  }
-  return { threadId, rootMessageId: anchorRootMessageId, statusMessageId }
 }
 
 export async function postLarkPromptCard(

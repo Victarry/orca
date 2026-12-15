@@ -195,7 +195,7 @@ export class LarkReplyDrainer {
           appId,
           botName,
           chatId: thread.chatId,
-          replyToMessageId: thread.rootMessageId,
+          replyToMessageId: thread.replyMessageId ?? thread.rootMessageId,
           isGroup: true
         }
       : { appId, botName, chatId: parsed.containerId, isGroup: false }

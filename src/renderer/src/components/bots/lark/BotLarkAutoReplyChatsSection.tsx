@@ -30,6 +30,18 @@ function dedupeChatIds(ids: readonly string[]): string[] {
   return out
 }
 
+async function runWithSavingFlag(
+  setSaving: (saving: boolean) => void,
+  work: () => Promise<boolean>
+): Promise<boolean> {
+  setSaving(true)
+  try {
+    return await work()
+  } finally {
+    setSaving(false)
+  }
+}
+
 export function BotLarkAutoReplyChatsSection({
   hostId,
   appId,
@@ -41,7 +53,7 @@ export function BotLarkAutoReplyChatsSection({
   hostId: ExecutionHostId
   appId: string
   service: string
-  autoReplyChatIds: readonly string[]
+  autoReplyChatIds?: readonly string[]
   groupMsgStatus?: LarkGroupMsgStatus
   canFetchChats: boolean
 }): React.JSX.Element {
@@ -52,6 +64,21 @@ export function BotLarkAutoReplyChatsSection({
   const [saving, setSaving] = useState(false)
   const [manualChatId, setManualChatId] = useState('')
   const [reloadToken, setReloadToken] = useState(0)
+  const [savedOverride, setSavedOverride] = useState<{
+    scopeKey: string
+    ids: string[]
+    savedKey: string
+    supersededKeys: readonly string[]
+  } | null>(null)
+
+  const scopeKey = `${hostId}\0${appId}`
+  const propChatIds = Array.isArray(autoReplyChatIds) ? dedupeChatIds(autoReplyChatIds) : []
+  const propKey = propChatIds.join('\0')
+  const useOverride =
+    savedOverride !== null &&
+    savedOverride.scopeKey === scopeKey &&
+    (propKey === savedOverride.savedKey || savedOverride.supersededKeys.includes(propKey))
+  const currentChatIds = useOverride ? savedOverride.ids : propChatIds
 
   useEffect(() => {
     if (!canFetchChats) {
@@ -87,40 +114,57 @@ export function BotLarkAutoReplyChatsSection({
     }
   }, [hostId, appId, canFetchChats, reloadToken])
 
-  const selectedSet = new Set(autoReplyChatIds)
+  const selectedSet = new Set(currentChatIds)
   const knownIds = new Set(chats.map((chat) => chat.chatId))
   const rows: ConnectorLarkChatSummary[] = [
     ...chats,
-    ...autoReplyChatIds
+    ...currentChatIds
       .filter((chatId) => !knownIds.has(chatId))
       .map((chatId) => ({ chatId, name: chatId }))
   ]
 
-  const persist = async (nextChatIds: readonly string[]): Promise<boolean> => {
+  const persist = (nextChatIds: readonly string[]): Promise<boolean> => {
     const normalized = dedupeChatIds(nextChatIds)
-    setSaving(true)
-    try {
-      const res = await botLarkCalls(hostId).setAutoReplyChats({ appId, chatIds: normalized })
-      if (!res.ok) {
-        toast.error(
-          t('bots.lark.autoReply.saveFailed', 'Could not save mention-free group chats. Try again.')
-        )
+    const priorKey = currentChatIds.join('\0')
+    return runWithSavingFlag(setSaving, async () => {
+      try {
+        const res = await botLarkCalls(hostId).setAutoReplyChats({ appId, chatIds: normalized })
+        if (!res.ok) {
+          toast.error(
+            t(
+              'bots.lark.autoReply.saveFailed',
+              'Could not save mention-free group chats. Try again.'
+            )
+          )
+          return false
+        }
+        const authoritative = dedupeChatIds(res.value.autoReplyChatIds)
+        const savedKey = authoritative.join('\0')
+        setSavedOverride((prev) => {
+          const priorKeys =
+            prev && prev.scopeKey === scopeKey
+              ? [...prev.supersededKeys, prev.savedKey, propKey, priorKey]
+              : [propKey, priorKey]
+          return {
+            scopeKey,
+            ids: authoritative,
+            savedKey,
+            supersededKeys: [...new Set(priorKeys)].filter((key) => key !== savedKey)
+          }
+        })
+        void refreshBotLark(hostId)
+        return true
+      } catch (error: unknown) {
+        toast.error(botErrorMessage(error))
         return false
       }
-      void refreshBotLark(hostId)
-      return true
-    } catch (error: unknown) {
-      toast.error(botErrorMessage(error))
-      return false
-    } finally {
-      setSaving(false)
-    }
+    })
   }
 
   const toggleChat = (chatId: string, checked: boolean): void => {
     const next = checked
-      ? [...autoReplyChatIds, chatId]
-      : autoReplyChatIds.filter((id) => id !== chatId)
+      ? [...currentChatIds, chatId]
+      : currentChatIds.filter((id) => id !== chatId)
     void persist(next)
   }
 
@@ -134,7 +178,7 @@ export function BotLarkAutoReplyChatsSection({
       setManualChatId('')
       return
     }
-    void persist([...autoReplyChatIds, trimmed]).then((ok) => {
+    void persist([...currentChatIds, trimmed]).then((ok) => {
       if (ok) {
         setManualChatId('')
       }
@@ -146,7 +190,7 @@ export function BotLarkAutoReplyChatsSection({
   return (
     <BotConnectorSection
       title={t('bots.lark.autoReply.heading', 'Mention-free group chats')}
-      count={autoReplyChatIds.length > 0 ? autoReplyChatIds.length : undefined}
+      count={currentChatIds.length > 0 ? currentChatIds.length : undefined}
       action={
         canFetchChats ? (
           <Button

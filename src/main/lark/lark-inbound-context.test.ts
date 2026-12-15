@@ -169,30 +169,36 @@ describe('lark-inbound-context', () => {
     }
   })
 
-  it('fetches and caps topic root message context (including merge_forward roots) and returns null on failure', async () => {
+  it('fetches and caps topic root message context with sender metadata (including merge_forward roots) and returns null on failure', async () => {
     const longCard: LarkListedMessage[] = [
       {
         messageId: 'om_root_card',
         msgType: 'interactive',
+        senderId: 'cli_alert_bot',
+        senderType: 'app',
         bodyContent: JSON.stringify({
           title: 'Long Alert',
           elements: [[{ tag: 'text', text: 'a'.repeat(20_000) }]]
         })
       }
     ]
-    const rootText = await fetchLarkTopicRootContext(
+    const rootCtx = await fetchLarkTopicRootContext(
       { getMessageItems: async () => longCard },
       'om_root_card'
     )
-    expect(rootText).not.toBeNull()
-    expect(rootText?.startsWith('[Topic root message]\nLong Alert')).toBe(true)
-    expect(rootText!.length).toBeLessThanOrEqual(MAX_LARK_ROOT_CONTEXT_CHARS + 32)
-    expect(rootText).toContain('... [truncated]')
+    expect(rootCtx).not.toBeNull()
+    expect(rootCtx?.senderId).toBe('cli_alert_bot')
+    expect(rootCtx?.senderType).toBe('app')
+    expect(rootCtx?.text.startsWith('Long Alert')).toBe(true)
+    expect(rootCtx!.text.length).toBeLessThanOrEqual(MAX_LARK_ROOT_CONTEXT_CHARS)
+    expect(rootCtx?.text).toContain('... [truncated]')
 
     const mfRoot: LarkListedMessage[] = [
       {
         messageId: 'om_root_mf',
         msgType: 'merge_forward',
+        senderId: 'ou_ops_lead',
+        senderType: 'user',
         bodyContent: 'Merged and Forwarded Message'
       },
       {
@@ -204,12 +210,14 @@ describe('lark-inbound-context', () => {
         bodyContent: JSON.stringify({ text: 'DB failover triggered' })
       }
     ]
-    const mfRootText = await fetchLarkTopicRootContext(
+    const mfRootCtx = await fetchLarkTopicRootContext(
       { getMessageItems: async () => mfRoot },
       'om_root_mf'
     )
-    expect(mfRootText).toContain('[Topic root message]')
-    expect(mfRootText).toContain('DB failover triggered')
+    expect(mfRootCtx?.senderId).toBe('ou_ops_lead')
+    expect(mfRootCtx?.senderType).toBe('user')
+    expect(mfRootCtx?.text).toContain('[Merged and forwarded messages]')
+    expect(mfRootCtx?.text).toContain('DB failover triggered')
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
@@ -226,5 +234,85 @@ describe('lark-inbound-context', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+
+  it('never leaks raw JSON or callback metadata in REST topic roots or merge_forward children for empty cards or unsupported structured messages', async () => {
+    const callbackCardRoot: LarkListedMessage[] = [
+      {
+        messageId: 'om_cb_card',
+        msgType: 'interactive',
+        senderId: 'cli_webhook',
+        senderType: 'app',
+        bodyContent: JSON.stringify({
+          elements: [
+            {
+              tag: 'action',
+              actions: [
+                { tag: 'button', value: { callback_token: 'tok_never_expose_42', action: 'ack' } }
+              ]
+            }
+          ]
+        })
+      }
+    ]
+    const cardCtx = await fetchLarkTopicRootContext(
+      { getMessageItems: async () => callbackCardRoot },
+      'om_cb_card'
+    )
+    expect(cardCtx?.text).toBe('[interactive]')
+    expect(cardCtx?.text).not.toContain('tok_never_expose_42')
+
+    const calendarRoot: LarkListedMessage[] = [
+      {
+        messageId: 'om_cal_1',
+        msgType: 'share_calendar_event',
+        senderId: 'ou_alice',
+        senderType: 'user',
+        bodyContent: JSON.stringify({
+          event_id: 'evt_1',
+          calendar_id: 'cal_private_99',
+          secret_token: 'cal_tok_secret'
+        })
+      }
+    ]
+    const calCtx = await fetchLarkTopicRootContext(
+      { getMessageItems: async () => calendarRoot },
+      'om_cal_1'
+    )
+    expect(calCtx?.text).toBe('[share_calendar_event]')
+    expect(calCtx?.text).not.toContain('cal_private_99')
+    expect(calCtx?.text).not.toContain('cal_tok_secret')
+
+    const mfWithStructured: LarkListedMessage[] = [
+      { messageId: 'om_mf_s', msgType: 'merge_forward' },
+      {
+        messageId: 'om_mf_s_1',
+        upperMessageId: 'om_mf_s',
+        msgType: 'share_calendar_event',
+        senderId: 'ou_bob',
+        senderType: 'user',
+        bodyContent: JSON.stringify({ calendar_id: 'cal_hidden', token: 'hidden_mf_tok' })
+      },
+      {
+        messageId: 'om_mf_s_2',
+        upperMessageId: 'om_mf_s',
+        msgType: 'interactive',
+        senderId: 'cli_app',
+        senderType: 'app',
+        bodyContent: JSON.stringify({
+          elements: [
+            { tag: 'action', actions: [{ tag: 'button', value: { secret: 'cb_secret' } }] }
+          ]
+        })
+      }
+    ]
+    const mfText = await expandLarkMergeForward(
+      { getMessageItems: async () => mfWithStructured },
+      'om_mf_s'
+    )
+    expect(mfText).toContain('- ou_bob: [share_calendar_event]')
+    expect(mfText).toContain('- cli_app (app): [interactive]')
+    expect(mfText).not.toContain('hidden_mf_tok')
+    expect(mfText).not.toContain('cb_secret')
   })
 })

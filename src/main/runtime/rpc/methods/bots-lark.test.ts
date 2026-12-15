@@ -623,4 +623,123 @@ describe('BOT_LARK_METHODS', () => {
       error: 'network_err'
     })
   })
+
+  it('P1 #9: preserves autoReplyChatIds on disk and in live router cache when setAutoReplyChats interleaves with reconnect network calls, bot update, and WS retry', async () => {
+    process.env.ORCA_TEST_LARK_CONNECTOR = '1'
+    await host.start()
+
+    const initial = await store.saveApp({
+      appId: APP_ID,
+      appSecret: APP_SECRET,
+      region: 'feishu',
+      botId: 'bot-scout',
+      ownerOpenId: 'ou_owner_maya',
+      botOpenId: 'ou_bot_scout',
+      botName: 'Scout',
+      groupMsgStatus: 'active',
+      autoReplyChatIds: ['oc_old']
+    })
+    bots = [makeBot([{ appId: APP_ID, region: 'feishu' }])]
+    await host.connectApp(initial)
+
+    vi.spyOn(LarkRestClient.prototype, 'probeAccess').mockResolvedValue({
+      status: 'connected',
+      groupMsgStatus: 'active',
+      botOpenId: 'ou_bot_scout',
+      botName: 'Scout'
+    })
+    vi.spyOn(LarkRestClient.prototype, 'getApplicationCreator').mockResolvedValue({
+      creatorId: 'ou_owner_maya'
+    })
+
+    // Window 1: pause during authedGet (after reconnect started, before saveAppPreservingSettings).
+    let releaseTenantLookup!: () => void
+    let enteredTenantLookup!: () => void
+    const tenantEntered = new Promise<void>((r) => {
+      enteredTenantLookup = r
+    })
+    const tenantGate = new Promise<void>((r) => {
+      releaseTenantLookup = r
+    })
+    vi.spyOn(LarkRestClient.prototype, 'authedGet').mockImplementation(async (path) => {
+      if (path.includes('/tenant/v2/tenant/query')) {
+        enteredTenantLookup()
+        await tenantGate
+        return { data: { tenant: { name: 'Northstar Labs' } } }
+      }
+      return { data: { user: { name: 'Maya Lin' } } }
+    })
+
+    // Window 2: pause during ctx.runtime.bots.update (after saveAppPreservingSettings, before connectApp).
+    let releaseBotUpdate!: () => void
+    let enteredBotUpdate!: () => void
+    const botUpdateEntered = new Promise<void>((r) => {
+      enteredBotUpdate = r
+    })
+    const botUpdateGate = new Promise<void>((r) => {
+      releaseBotUpdate = r
+    })
+    const origUpdate = ctx.runtime.bots.update
+    vi.spyOn(ctx.runtime.bots, 'update').mockImplementation(async (id, updater) => {
+      enteredBotUpdate()
+      await botUpdateGate
+      return origUpdate(id, updater)
+    })
+
+    // Window 3: fail first WS connect so retry runs later after another setAutoReplyChats update.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const wsSpy = vi.spyOn(host.wsManager, 'connectApp')
+    wsSpy.mockRejectedValueOnce(new Error('ws_transient')).mockResolvedValue(true)
+
+    const reconnectPromise = callMethod(
+      'bots.lark.connectManual',
+      { botId: 'bot-scout', region: 'feishu', appId: APP_ID, appSecret: APP_SECRET },
+      ctx
+    )
+
+    // Interleave during Window 1 -> save ['oc_win1'].
+    await tenantEntered
+    await callMethod('bots.lark.setAutoReplyChats', { appId: APP_ID, chatIds: ['oc_win1'] }, ctx)
+    releaseTenantLookup()
+
+    // Interleave during Window 2 -> save ['oc_win2'] after disk write but before connectApp publishes cache.
+    await botUpdateEntered
+    expect((await store.getApp(APP_ID))?.autoReplyChatIds).toEqual(['oc_win1'])
+    await callMethod('bots.lark.setAutoReplyChats', { appId: APP_ID, chatIds: ['oc_win2'] }, ctx)
+    releaseBotUpdate()
+
+    await reconnectPromise
+    // Interleave during Window 3 (before retry fires) -> save ['oc_win3'].
+    await callMethod('bots.lark.setAutoReplyChats', { appId: APP_ID, chatIds: ['oc_win3'] }, ctx)
+    await vi.waitFor(() => expect(wsSpy).toHaveBeenCalledTimes(2))
+
+    // Disk AND live router cache must BOTH hold ['oc_win3'] (never rolled back to oc_old/oc_win1/oc_win2).
+    expect((await store.getApp(APP_ID))?.autoReplyChatIds).toEqual(['oc_win3'])
+    const dispatchSpy = vi.spyOn(host.bridge, 'dispatchInbound').mockResolvedValue(undefined)
+    await host.router.handleMessage({
+      appId: APP_ID,
+      messageId: 'om_after_race_old',
+      chatId: 'oc_old',
+      chatType: 'group',
+      msgType: 'text',
+      content: JSON.stringify({ text: 'old chat must not auto-reply' }),
+      senderOpenId: 'ou_owner_maya',
+      senderType: 'user',
+      mentions: []
+    })
+    await host.router.handleMessage({
+      appId: APP_ID,
+      messageId: 'om_after_race_new',
+      chatId: 'oc_win3',
+      chatType: 'group',
+      msgType: 'text',
+      content: JSON.stringify({ text: 'new chat must auto-reply' }),
+      senderOpenId: 'ou_owner_maya',
+      senderType: 'user',
+      mentions: []
+    })
+    expect(dispatchSpy).toHaveBeenCalledTimes(1)
+    expect(dispatchSpy.mock.calls[0]?.[0].event.chatId).toBe('oc_win3')
+    warn.mockRestore()
+  })
 })

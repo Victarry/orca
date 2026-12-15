@@ -7,11 +7,17 @@ import { replyLarkText } from './lark-bridge-delivery'
 import {
   defaultLarkCredentialStorePath,
   LarkCredentialStore,
-  normalizeLarkAutoReplyChatIds,
   type LarkAppCredential
 } from './lark-credential-store'
 import { hasMissingBoundLarkApps, LarkHostRetryScheduler } from './lark-host-retry'
-import type { LarkAppRuntimeState, LarkHostServiceDeps } from './lark-host-service-types'
+import {
+  buildLarkAppRuntimeState,
+  completeLarkOwnerPairing,
+  isLarkRoutedStillAuthorized,
+  mergeFreshLarkCredential,
+  type LarkAppRuntimeState,
+  type LarkHostServiceDeps
+} from './lark-host-service-types'
 import { clearAllStagedLarkOutboundUploads } from './lark-outbound-upload-store'
 import { LarkRestClient } from './lark-rest-client'
 import { LarkRouter } from './lark-router'
@@ -30,6 +36,7 @@ export class LarkHostService {
   private readonly deps: LarkHostServiceDeps
   private readonly isEnabled: () => boolean
   private readonly appsCache = new Map<string, LarkAppCredential>()
+  private readonly appConfigRevision = new Map<string, number>()
   private readonly clients = new Map<string, LarkRestClient>()
   private readonly retries: LarkHostRetryScheduler
   private unwatchSwitch: (() => void) | null = null
@@ -61,17 +68,8 @@ export class LarkHostService {
         return this.deps.getBots().find((b) => b.id === app?.botId)?.name ?? app?.botName ?? 'Orca'
       },
       getRouter: () => this.router,
-      isAuthorizedStillValid: (routed) => {
-        const app = this.appsCache.get(routed.app.appId)
-        const bot = app ? this.deps.getBots().find((b) => b.id === app.botId) : null
-        return Boolean(
-          app &&
-          bot &&
-          !bot.paused &&
-          app.botId === routed.bot.id &&
-          this.router.isSenderAuthorized(app, bot, routed.event.senderOpenId)
-        )
-      },
+      isAuthorizedStillValid: (routed) =>
+        isLarkRoutedStillAuthorized(routed, this.appsCache, this.deps.getBots, this.router),
       replyJournal:
         deps.replyJournal ??
         (() => getStructuredAgentSessionHost()?.deps.store.connectorReplies() ?? null),
@@ -88,22 +86,13 @@ export class LarkHostService {
       },
       sendNotice: (app, event, text) =>
         replyLarkText(this.clients.get(app.appId), event.messageId, text),
-      onOwnerPaired: async (app, ownerOpenId, chatId) => {
-        const updated = await this.credentialStore.updateApp(app.appId, { ownerOpenId })
-        if (updated) {
-          this.appsCache.set(app.appId, updated)
-        }
-        await this.deps.onOwnerPaired?.(app.botId, app.appId, ownerOpenId)
-        await this.clients
-          .get(app.appId)
-          ?.sendMessage({
-            receiveIdType: 'chat_id',
-            receiveId: chatId,
-            msgType: 'text',
-            content: JSON.stringify({ text: 'Owner linked. You can message me here anytime.' })
-          })
-          .catch(() => undefined)
-      },
+      onOwnerPaired: (app, ownerOpenId, chatId) =>
+        completeLarkOwnerPairing(app, ownerOpenId, chatId, {
+          credentialStore: this.credentialStore,
+          appsCache: this.appsCache,
+          client: this.clients.get(app.appId),
+          onOwnerPaired: this.deps.onOwnerPaired
+        }),
       onPromptAnswer: (prompt, optionId, actorOpenId) =>
         this.bridge.answerPrompt(prompt, optionId, actorOpenId),
       onStopRequested: (appId, externalId) => this.bridge.cancelConversation(appId, externalId),
@@ -215,10 +204,22 @@ export class LarkHostService {
       return false
     }
     const { appId, appSecret, region } = credential
+    const revBefore = this.appConfigRevision.get(appId) ?? 0
+    const latest = await this.credentialStore.getApp(appId).catch(() => null)
+    if (this.closed || !this.isEnabled()) {
+      return false
+    }
+    const revChanged = (this.appConfigRevision.get(appId) ?? 0) !== revBefore
+    const effective = mergeFreshLarkCredential(
+      credential,
+      latest,
+      this.appsCache.get(appId),
+      revChanged
+    )
     this.retries.clearConnect(appId)
     this.bridge.clearApp(appId)
-    this.appsCache.set(appId, credential)
-    if (!credential.ownerOpenId) {
+    this.appsCache.set(appId, effective)
+    if (!effective.ownerOpenId) {
       this.router.ensurePairingCode(appId)
     }
     const baseUrl = this.deps.domainOverride
@@ -267,15 +268,13 @@ export class LarkHostService {
     return this.clients.get(appId) ?? null
   }
 
-  async setAutoReplyChatIds(
-    appId: string,
-    chatIds: readonly string[]
-  ): Promise<LarkAppCredential | null> {
-    const updated = await this.credentialStore.updateApp(appId, {
-      autoReplyChatIds: normalizeLarkAutoReplyChatIds(chatIds)
-    })
-    if (updated && this.appsCache.has(appId)) {
-      this.appsCache.set(appId, updated)
+  async setAutoReplyChatIds(appId: string, chatIds: readonly string[]) {
+    const updated = await this.credentialStore.updateApp(appId, { autoReplyChatIds: [...chatIds] })
+    if (updated) {
+      this.appConfigRevision.set(appId, (this.appConfigRevision.get(appId) ?? 0) + 1)
+      if (this.appsCache.has(appId)) {
+        this.appsCache.set(appId, updated)
+      }
     }
     return updated
   }
@@ -284,24 +283,22 @@ export class LarkHostService {
     const stored = botId
       ? await this.credentialStore.getAppsForBot(botId)
       : await this.credentialStore.listApps()
-    return stored.map(({ appSecret: _s, updatedAt: _u, autoReplyChatIds, ...meta }) => {
-      const last = this.stateStore.getLastInboundMessageAt(meta.appId)
-      return {
-        ...meta,
-        autoReplyChatIds: normalizeLarkAutoReplyChatIds(autoReplyChatIds),
-        wsState: this.wsManager.getConnectionState(meta.appId),
-        wsHistory: this.wsManager.getConnectionHistory(meta.appId),
-        apiErrors: this.clients.get(meta.appId)?.lastErrors() ?? [],
-        ...(!meta.ownerOpenId ? { pairingCode: this.router.ensurePairingCode(meta.appId) } : {}),
-        ...(last !== undefined ? { lastInboundMessageAt: last } : {})
-      }
-    })
+    const { stateStore, wsManager, router, clients } = this
+    return stored.map((entry) =>
+      buildLarkAppRuntimeState(entry, {
+        stateStore,
+        wsManager,
+        router,
+        client: clients.get(entry.appId)
+      })
+    )
   }
 
   private teardownAppMemory(appId: string): void {
     this.retries.resetConnect(appId)
     this.wsManager.disconnectApp(appId)
     this.appsCache.delete(appId)
+    this.appConfigRevision.delete(appId)
     this.clients.delete(appId)
     this.router.clearAppMemory(appId)
     this.bridge.clearApp(appId)
@@ -312,6 +309,7 @@ export class LarkHostService {
     this.wsManager.disconnectAll()
     this.bridge.stopWatching()
     this.appsCache.clear()
+    this.appConfigRevision.clear()
     this.clients.clear()
     clearAllStagedLarkOutboundUploads()
   }

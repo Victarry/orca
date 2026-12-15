@@ -116,11 +116,18 @@ export class LarkCredentialStore {
   saveApp(input: LarkAppCredentialInput): Promise<LarkAppCredential> {
     return this.serialized(async () => {
       const map = await this.readMap()
+      const existing = map[input.appId]
+      const autoReplyChatIds =
+        input.autoReplyChatIds !== undefined
+          ? normalizeLarkAutoReplyChatIds(input.autoReplyChatIds)
+          : existing?.autoReplyChatIds !== undefined
+            ? normalizeLarkAutoReplyChatIds(existing.autoReplyChatIds)
+            : undefined
+      const ownerOpenId = input.ownerOpenId ?? existing?.ownerOpenId
       const saved: LarkAppCredential = LarkAppCredentialSchema.parse({
         ...input,
-        ...(input.autoReplyChatIds !== undefined
-          ? { autoReplyChatIds: normalizeLarkAutoReplyChatIds(input.autoReplyChatIds) }
-          : {}),
+        ...(ownerOpenId ? { ownerOpenId } : {}),
+        ...(autoReplyChatIds !== undefined ? { autoReplyChatIds } : {}),
         updatedAt: input.updatedAt ?? new Date().toISOString()
       })
       map[saved.appId] = saved

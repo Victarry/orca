@@ -6,6 +6,8 @@ export type LarkThreadRecord = {
   appId: string
   threadId: string
   rootMessageId: string
+  replyMessageId?: string
+  rootContextPending?: boolean
   chatId: string
   botId: string
   createdAt: number
@@ -24,6 +26,8 @@ const LarkThreadRecordSchema = lazyZodSchema(() =>
     appId: z.string(),
     threadId: z.string(),
     rootMessageId: z.string(),
+    replyMessageId: z.string().optional(),
+    rootContextPending: z.boolean().optional(),
     chatId: z.string(),
     botId: z.string(),
     createdAt: z.number(),

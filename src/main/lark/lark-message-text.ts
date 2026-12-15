@@ -224,7 +224,7 @@ export function parseLarkInboundMessage(
   if (msgType === 'interactive') {
     const cardText = extractLarkInteractiveCardText(content)
     return {
-      text: stripBotMentions(cardText, mentions, botOpenId),
+      text: stripBotMentions(cardText, mentions, botOpenId) || '[interactive]',
       attachments: [],
       unsupportedOnly: false
     }

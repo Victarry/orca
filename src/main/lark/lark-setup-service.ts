@@ -232,10 +232,7 @@ export async function saveAndConnectLarkApp(
     tenantName,
     botOpenId: probe.botOpenId,
     botName: probe.botName,
-    groupMsgStatus: probe.groupMsgStatus,
-    ...(existingApp?.autoReplyChatIds !== undefined
-      ? { autoReplyChatIds: existingApp.autoReplyChatIds }
-      : {})
+    groupMsgStatus: probe.groupMsgStatus
   })
   await updateBotRecord(input.botId, (existing) => ({
     larkApps: [

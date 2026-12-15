@@ -303,7 +303,7 @@ export function BotLarkCard({
             </div>
           </BotConnectorSection>
           <BotWhoCanAskInsetList bot={bot} service={people} />
-          {face.live ? (
+          {face.live && Array.isArray(face.live.autoReplyChatIds) ? (
             <BotLarkAutoReplyChatsSection
               hostId={bot.hostId}
               appId={app.appId}

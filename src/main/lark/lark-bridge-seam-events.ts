@@ -1,4 +1,5 @@
 // Seam event handling, prompt resolution, and lifecycle-guarded direct delivery for LarkBridge.
+import type { ConnectorContextItem } from '../../shared/connectors/connector-cloud-contract'
 import type {
   ConversationEvent,
   ConversationSnapshot
@@ -99,11 +100,12 @@ export function sendRoutedMessageToLarkSeam(input: {
   routed: LarkRoutedMessage
   externalId: string
   inboundText: string
+  extraContext?: readonly ConnectorContextItem[]
   signal?: AbortSignal
   beforeCommit?: () => boolean
 }): Promise<{ outcome: string; inTurn?: boolean }> {
-  const { seam, host, routed, externalId, inboundText, signal, beforeCommit } = input
-  const asker = buildConnectorAsker(routed, inboundText)
+  const { seam, host, routed, externalId, inboundText, extraContext, signal, beforeCommit } = input
+  const asker = buildConnectorAsker(routed, inboundText, extraContext)
   const reply = { account: larkReplyAccount(routed.app.appId) }
   const key = { source: 'lark' as const, externalId }
   const guards = {

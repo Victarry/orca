@@ -64,24 +64,36 @@ function readButtonUrl(rec: LarkRawRecord): string | undefined {
   if (direct) {
     return direct
   }
-  if (Array.isArray(rec.behaviors)) {
-    for (const entry of rec.behaviors) {
-      const b = asLarkRecord(entry)
-      if (b?.type === 'open_url') {
-        const url =
-          asLarkString(b.default_url) ?? asLarkString(b.pc_url) ?? asLarkString(b.android_url)
-        if (url) {
-          return url
-        }
-      }
-    }
-  }
-  return undefined
+  const openUrl = (Array.isArray(rec.behaviors) ? rec.behaviors : [])
+    .map(asLarkRecord)
+    .find((b) => b?.type === 'open_url')
+  return (
+    asLarkString(openUrl?.default_url) ??
+    asLarkString(openUrl?.pc_url) ??
+    asLarkString(openUrl?.android_url)
+  )
 }
 
-function extractInlineNode(node: unknown): string {
+function joinInlineFragments(fragments: readonly string[]): string {
+  let out = ''
+  for (const part of fragments) {
+    if (!part) {
+      continue
+    }
+    out += out && !/\s$/.test(out) && !/^\s/.test(part) ? ` ${part}` : part
+  }
+  return out
+}
+
+function extractInlineNode(node: unknown, depth: number): string {
+  if (depth > MAX_CARD_DEPTH) {
+    return ''
+  }
   if (typeof node === 'string') {
     return node
+  }
+  if (Array.isArray(node)) {
+    return node.map((child) => extractInlineNode(child, depth + 1)).join('')
   }
   const rec = asLarkRecord(node)
   if (!rec) {
@@ -90,6 +102,9 @@ function extractInlineNode(node: unknown): string {
   const tag = asLarkString(rec.tag)
   if (tag === 'hr' || tag === 'emotion' || tag === 'emoji') {
     return ''
+  }
+  if (tag === 'note' && Array.isArray(rec.elements)) {
+    return joinInlineFragments(rec.elements.map((child) => extractInlineNode(child, depth + 1)))
   }
   if (tag === 'a') {
     return formatLink(asLarkString(rec.text) ?? readTextObject(rec), asLarkString(rec.href))
@@ -115,34 +130,29 @@ function extractInlineNode(node: unknown): string {
 }
 
 function extractTableLines(rec: LarkRawRecord): string[] {
-  const rows = Array.isArray(rec.rows) ? rec.rows : []
+  const rows = (Array.isArray(rec.rows) ? rec.rows : [])
+    .map(asLarkRecord)
+    .filter((r): r is LarkRawRecord => r !== null)
   const cols = (Array.isArray(rec.columns) ? rec.columns : [])
     .map(asLarkRecord)
-    .filter((c): c is LarkRawRecord => c !== null)
+    .filter((c): c is LarkRawRecord => Boolean(c && asLarkString(c.name)))
     .map((c) => ({
-      name: asLarkString(c.name) ?? '',
-      label: asLarkString(c.display_name) ?? asLarkString(c.name) ?? ''
+      name: asLarkString(c.name)!,
+      label: asLarkString(c.display_name) ?? asLarkString(c.name)!
     }))
-    .filter((c) => c.name.length > 0)
-  const cellText = (v: unknown) =>
+  const cell = (v: unknown) =>
     (typeof v === 'string' || typeof v === 'number' ? String(v) : readTextObject(v)).trim()
-  const lines: string[] = []
-  for (const rawRow of rows) {
-    const row = asLarkRecord(rawRow)
-    if (!row) {
-      continue
-    }
-    const pairs = (cols.length > 0 ? cols : Object.keys(row).map((name) => ({ name, label: name })))
-      .map((col) => {
-        const val = cellText(row[col.name])
-        return val ? `${col.label}: ${val}` : ''
-      })
-      .filter(Boolean)
-    if (pairs.length > 0) {
-      lines.push(pairs.join(' | '))
-    }
-  }
-  return lines
+  return rows
+    .map((row) =>
+      (cols.length > 0 ? cols : Object.keys(row).map((name) => ({ name, label: name })))
+        .map((c) => {
+          const val = cell(row[c.name])
+          return val ? `${c.label}: ${val}` : ''
+        })
+        .filter(Boolean)
+        .join(' | ')
+    )
+    .filter(Boolean)
 }
 
 function extractChildren(items: unknown, depth: number, out: string[]): void {
@@ -154,102 +164,91 @@ function extractChildren(items: unknown, depth: number, out: string[]): void {
   }
 }
 
+function pushTrimmed(out: string[], value: string | undefined): void {
+  const clean = value?.trim()
+  if (clean) {
+    out.push(clean)
+  }
+}
+
 function extractCardElement(element: unknown, depth: number, out: string[]): void {
   if (depth > MAX_CARD_DEPTH) {
     return
   }
   if (Array.isArray(element)) {
-    const rowText = element.map(extractInlineNode).join('').trim()
-    if (rowText) {
-      out.push(rowText)
-    }
+    pushTrimmed(out, element.map((item) => extractInlineNode(item, depth + 1)).join(''))
     return
   }
   const rec = asLarkRecord(element)
-  if (!rec) {
-    return
-  }
-  const tag = asLarkString(rec.tag)
-  if (tag === 'hr') {
+  const tag = asLarkString(rec?.tag)
+  if (!rec || tag === 'hr') {
     return
   }
   if (tag === 'markdown' || tag === 'plain_text' || tag === 'lark_md' || tag === 'button') {
-    const text = (tag === 'button' ? extractInlineNode(rec) : readTextObject(rec)).trim()
-    if (text) {
-      out.push(text)
-    }
+    pushTrimmed(out, tag === 'button' ? extractInlineNode(rec, depth + 1) : readTextObject(rec))
     return
   }
   if (tag === 'div') {
-    const mainText = readTextObject(rec.text).trim()
-    if (mainText) {
-      out.push(mainText)
-    }
+    pushTrimmed(out, readTextObject(rec.text))
     if (Array.isArray(rec.fields)) {
-      const fields = rec.fields
-        .map((entry) => readTextObject(asLarkRecord(entry)?.text).trim())
-        .filter(Boolean)
-      if (fields.length > 0) {
-        out.push(fields.join('\n'))
-      }
+      pushTrimmed(
+        out,
+        rec.fields
+          .map((entry) => readTextObject(asLarkRecord(entry)?.text).trim())
+          .filter(Boolean)
+          .join('\n')
+      )
     }
     if (rec.extra) {
       extractCardElement(rec.extra, depth + 1, out)
     }
     return
   }
-  if (tag === 'column_set') {
-    extractChildren(rec.columns, depth + 1, out)
-    return
-  }
-  if (tag === 'column' || tag === 'form' || tag === 'interactive_container') {
-    extractChildren(rec.elements, depth + 1, out)
+  if (
+    tag === 'column_set' ||
+    tag === 'column' ||
+    tag === 'form' ||
+    tag === 'interactive_container'
+  ) {
+    extractChildren(tag === 'column_set' ? rec.columns : rec.elements, depth + 1, out)
     return
   }
   if (tag === 'collapsible_panel') {
-    const panelTitle = readTextObject(asLarkRecord(rec.header)?.title).trim()
-    if (panelTitle) {
-      out.push(panelTitle)
-    }
+    pushTrimmed(out, readTextObject(asLarkRecord(rec.header)?.title))
     extractChildren(rec.elements, depth + 1, out)
     return
   }
   if (tag === 'note' || tag === 'action') {
     const rawList = tag === 'note' ? rec.elements : rec.actions
     const parts = (Array.isArray(rawList) ? rawList : [])
-      .map((item) => extractInlineNode(item).trim())
-      .filter(Boolean)
-    if (parts.length > 0) {
-      out.push(parts.join(tag === 'note' ? ' ' : ' · '))
-    }
+      .map((item) => extractInlineNode(item, depth + 1))
+      .filter((s) => s.trim().length > 0)
+    pushTrimmed(
+      out,
+      tag === 'note' ? joinInlineFragments(parts) : parts.map((s) => s.trim()).join(' · ')
+    )
     return
   }
   if (tag === 'img') {
     const alt = readTextObject(rec.alt).trim()
-    if (alt) {
-      out.push(`[image: ${alt}]`)
-    }
+    pushTrimmed(out, alt ? `[image: ${alt}]` : undefined)
     return
   }
   if (tag === 'table') {
-    const lines = extractTableLines(rec)
-    if (lines.length > 0) {
-      out.push(lines.join('\n'))
-    }
+    pushTrimmed(out, extractTableLines(rec).join('\n'))
     return
   }
-  const fallback = (readTextObject(rec.text) || readTextObject(rec)).trim()
-  if (fallback) {
-    out.push(fallback)
-  }
+  pushTrimmed(out, readTextObject(rec.text) || readTextObject(rec))
   extractChildren(rec.elements, depth + 1, out)
 }
 
-/** Extracts readable text from a Feishu/Lark `interactive` card payload, falling back to raw text. */
+/** Extracts visible text from a Feishu/Lark `interactive` card payload; never dumps structured JSON metadata. */
 export function extractLarkInteractiveCardText(
   content: string,
-  maxChars: number = MAX_LARK_INTERACTIVE_CARD_CHARS
+  maxChars: number = MAX_LARK_INTERACTIVE_CARD_CHARS,
+  options: { fallbackToRaw?: boolean } = {}
 ): string {
+  const fallbackToRaw = options.fallbackToRaw ?? true
   const trimmedRaw = content.trim()
   if (!trimmedRaw) {
     return ''
@@ -258,10 +257,10 @@ export function extractLarkInteractiveCardText(
   try {
     card = asLarkRecord(JSON.parse(trimmedRaw))
   } catch {
-    return truncateLarkText(trimmedRaw, maxChars)
+    return fallbackToRaw ? truncateLarkText(trimmedRaw, maxChars) : ''
   }
   if (!card) {
-    return truncateLarkText(trimmedRaw, maxChars)
+    return fallbackToRaw ? truncateLarkText(trimmedRaw, maxChars) : ''
   }
   const blocks: string[] = []
   const flatTitle = asLarkString(card.title)?.trim()
@@ -270,15 +269,13 @@ export function extractLarkInteractiveCardText(
   }
   const header =
     asLarkRecord(card.header) ?? pickLocalized(asLarkRecord(card.i18n_header), asLarkRecord)
-  if (header) {
-    const title = readTextObject(header.title).trim()
-    if (title && title !== flatTitle) {
-      blocks.push(title)
-    }
-    const subtitle = readTextObject(header.subtitle).trim()
-    if (subtitle) {
-      blocks.push(subtitle)
-    }
+  const title = readTextObject(header?.title).trim()
+  const subtitle = readTextObject(header?.subtitle).trim()
+  if (title && title !== flatTitle) {
+    blocks.push(title)
+  }
+  if (subtitle) {
+    blocks.push(subtitle)
   }
   const body = asLarkRecord(card.body)
   const elements = Array.isArray(body?.elements)
@@ -292,7 +289,7 @@ export function extractLarkInteractiveCardText(
     .map((b) =>
       b
         .split('\n')
-        .map((line) => line.trimEnd())
+        .map((l) => l.trimEnd())
         .join('\n')
         .trim()
     )
@@ -300,7 +297,5 @@ export function extractLarkInteractiveCardText(
     .join('\n\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
-  return normalized
-    ? truncateLarkText(normalized, maxChars)
-    : truncateLarkText(trimmedRaw, maxChars)
+  return normalized ? truncateLarkText(normalized, maxChars) : ''
 }

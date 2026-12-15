@@ -171,6 +171,8 @@ export class LarkStateStore {
     appId: string
     threadId: string
     rootMessageId: string
+    replyMessageId?: string
+    rootContextPending?: boolean
     chatId: string
     botId: string
     now?: number
@@ -178,16 +180,34 @@ export class LarkStateStore {
     const now = input.now ?? Date.now()
     const key = pairKey(input.appId, input.threadId)
     const existing = this.threads.get(key)
+    const replyMessageId = input.replyMessageId ?? existing?.replyMessageId
+    const rootContextPending =
+      input.rootContextPending !== undefined
+        ? input.rootContextPending
+        : existing?.rootContextPending
     this.threads.set(key, {
       appId: input.appId,
       threadId: input.threadId,
       rootMessageId: input.rootMessageId,
+      ...(replyMessageId ? { replyMessageId } : {}),
+      ...(rootContextPending ? { rootContextPending: true } : {}),
       chatId: input.chatId,
       botId: input.botId,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now
     })
     capForApp(this.threads, input.appId, MAX_THREADS_PER_APP, (thread) => thread.updatedAt)
+    this.schedulePersist()
+  }
+
+  markThreadRootContextDelivered(appId: string, threadId: string, now: number = Date.now()): void {
+    const key = pairKey(appId, threadId)
+    const existing = this.threads.get(key)
+    if (!existing?.rootContextPending) {
+      return
+    }
+    const { rootContextPending: _cleared, ...rest } = existing
+    this.threads.set(key, { ...rest, updatedAt: now })
     this.schedulePersist()
   }
 

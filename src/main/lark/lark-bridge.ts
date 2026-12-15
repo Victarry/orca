@@ -1,4 +1,5 @@
 // Bridges LarkRouter events to ExternalConversationSeam with per-conversation ordering and lifecycle cancellation.
+import type { ConnectorContextItem } from '../../shared/connectors/connector-cloud-contract'
 import type { ConnectorReplyJournal } from '../connector-cloud/connector-reply-outbox'
 import type {
   ConversationEvent,
@@ -24,9 +25,13 @@ import {
 } from './lark-bridge-seam-events'
 import { buildStatusCard } from './lark-cards'
 import { LARK_HOST_MAX_CONCURRENT_DOWNLOADS, LarkDownloadLimiter } from './lark-download-limiter'
-import { resolveOrOpenLarkGroupThread } from './lark-group-thread'
+import {
+  rememberLarkThreadRoot,
+  resolveLarkGroupLogicalRoot,
+  resolveOrOpenLarkGroupThread
+} from './lark-group-thread'
 import { prepareOrNotifyLarkInbound, type LarkAttachmentStoreFn } from './lark-inbound-attachments'
-import { expandLarkMergeForward } from './lark-inbound-context'
+import { expandLarkMergeForward, type LarkTopicRootContext } from './lark-inbound-context'
 import { larkConversationExternalId } from './lark-message-text'
 import { LarkReplyDrainer } from './lark-reply-drainer'
 import type { LarkRestClient } from './lark-rest-client'
@@ -63,6 +68,8 @@ export class LarkBridge {
   private readonly lifecycles: LarkAppLifecycleRegistry
   private readonly conversationQueues = new Map<string, Promise<void>>()
   private readonly openingThreads = new Map<string, Promise<void>>()
+  private readonly threadRootByThreadId = new Map<string, string>()
+  private readonly pendingRootContexts = new Map<string, LarkTopicRootContext>()
   private readonly downloadLimiter: LarkDownloadLimiter
   readonly drainer: LarkReplyDrainer
   private unwatch: (() => void) | null = null
@@ -105,22 +112,28 @@ export class LarkBridge {
     this.unwatch?.()
     this.unwatch = null
     this.turns.clear()
+    this.threadRootByThreadId.clear()
+    this.pendingRootContexts.clear()
     this.drainer.stop()
   }
 
   clearApp(appId: string): void {
     this.lifecycles.clear(appId)
     const prefix = `${appId}:`
-    for (const key of this.turns.keys()) {
-      if (key.startsWith(prefix)) {
-        this.turns.delete(key)
+    const dropPrefixed = (col: {
+      keys(): IterableIterator<string>
+      delete(key: string): unknown
+    }) => {
+      for (const key of col.keys()) {
+        if (key.startsWith(prefix)) {
+          col.delete(key)
+        }
       }
     }
-    for (const key of this.replyInThreadDisabled) {
-      if (key.startsWith(prefix)) {
-        this.replyInThreadDisabled.delete(key)
-      }
-    }
+    dropPrefixed(this.turns)
+    dropPrefixed(this.replyInThreadDisabled)
+    dropPrefixed(this.threadRootByThreadId)
+    dropPrefixed(this.pendingRootContexts)
     this.drainer.clearApp(appId)
   }
 
@@ -135,13 +148,10 @@ export class LarkBridge {
       return Promise.resolve()
     }
     const lifecycle = this.lifecycles.ensure(routed.app.appId, client)
-    const groupLaneId =
-      routed.existingRootMessageId ??
-      routed.event.rootId ??
-      routed.existingThreadId ??
-      routed.event.threadId ??
-      routed.event.messageId
-    const laneKey = `${routed.app.appId}:${routed.event.chatId}:${routed.isGroup ? groupLaneId : 'p2p'}`
+    const groupLaneId = routed.isGroup
+      ? resolveLarkGroupLogicalRoot(routed, this.threadRootByThreadId, this.deps.stateStore)
+      : 'p2p'
+    const laneKey = `${routed.app.appId}:${routed.event.chatId}:${groupLaneId}`
     const prev = this.conversationQueues.get(laneKey) ?? Promise.resolve()
     const task = prev
       .catch(() => undefined)
@@ -193,6 +203,8 @@ export class LarkBridge {
     let containerId = routed.event.chatId
     let statusMessageId: string | undefined
     let replyToMessageId: string | undefined = routed.event.messageId
+    let extraContext: ConnectorContextItem[] = []
+    let needsRootContextDelivery = false
     if (routed.isGroup) {
       const resolved = await resolveOrOpenLarkGroupThread({
         routed,
@@ -200,6 +212,7 @@ export class LarkBridge {
         stateStore: this.deps.stateStore,
         replyInThreadDisabled: this.replyInThreadDisabled,
         openingThreads: this.openingThreads,
+        pendingRootContexts: this.pendingRootContexts,
         isStillActive: () => this.lifecycles.isStillActive(routed, lifecycle, client),
         now: this.now
       })
@@ -207,13 +220,16 @@ export class LarkBridge {
         return
       }
       containerId = resolved.threadId
-      replyToMessageId = resolved.rootMessageId
+      replyToMessageId = resolved.replyTargetMessageId
       statusMessageId = resolved.statusMessageId
-      if (resolved.rootContext) {
-        inboundText = inboundText
-          ? `${resolved.rootContext}\n\n${inboundText}`
-          : resolved.rootContext
-      }
+      extraContext = resolved.extraContext
+      needsRootContextDelivery = resolved.needsRootContextDelivery
+      rememberLarkThreadRoot(
+        this.threadRootByThreadId,
+        routed.app.appId,
+        resolved.threadId,
+        resolved.rootMessageId
+      )
     }
 
     const externalId = larkConversationExternalId(routed.app.appId, containerId)
@@ -256,12 +272,17 @@ export class LarkBridge {
         routed,
         externalId,
         inboundText,
+        extraContext,
         signal: lifecycle.controller.signal,
         beforeCommit: () => this.lifecycles.isStillActive(routed, lifecycle, client)
       })
     } catch (error) {
       await releaseTurnSlot(this.turns, client, externalId, turn, false)
       throw error
+    }
+    if (delivery.outcome === 'accepted' && needsRootContextDelivery) {
+      this.deps.stateStore.markThreadRootContextDelivered(routed.app.appId, containerId, this.now())
+      this.pendingRootContexts.delete(`${routed.app.appId}:${containerId}`)
     }
     if (delivery.outcome !== 'accepted' || delivery.inTurn) {
       await releaseTurnSlot(this.turns, client, externalId, turn, delivery.outcome === 'accepted')

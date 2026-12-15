@@ -334,17 +334,53 @@ describe('parseLarkInboundMessage', () => {
     expect(parsed2.text).toContain('[Inspect](https://ci.example.com/run/9)')
   })
 
-  it('gracefully falls back for malformed/empty interactive payloads, caps >24 KiB cards, and recognizes merge_forward', () => {
+  it('extracts note.elements recursively inside flattened 2D interactive cards preserving text and link order', () => {
+    const flattenedWithNote = JSON.stringify({
+      title: 'CI notification',
+      elements: [
+        [
+          {
+            tag: 'note',
+            elements: [
+              { tag: 'text', text: 'Build failed at compile ' },
+              { tag: 'a', text: 'View job', href: 'https://ci.example.com/jobs/77' },
+              {
+                tag: 'note',
+                elements: [{ tag: 'text', text: 'stage=linux' }]
+              }
+            ]
+          }
+        ]
+      ]
+    })
+    const parsed = parseLarkInboundMessage('interactive', flattenedWithNote, [])
+    expect(parsed.text).toBe(
+      'CI notification\n\nBuild failed at compile [View job](https://ci.example.com/jobs/77) stage=linux'
+    )
+  })
+
+  it('gracefully falls back for malformed plain text, never leaks callback JSON for empty cards, caps >24 KiB cards, and recognizes merge_forward', () => {
     expect(parseLarkInboundMessage('interactive', 'not valid json {', [])).toEqual({
       text: 'not valid json {',
       attachments: [],
       unsupportedOnly: false
     })
     expect(parseLarkInboundMessage('interactive', '{}', [])).toEqual({
-      text: '{}',
+      text: '[interactive]',
       attachments: [],
       unsupportedOnly: false
     })
+    const callbackOnlyCard = JSON.stringify({
+      elements: [
+        {
+          tag: 'action',
+          actions: [{ tag: 'button', value: { callback_secret: 'secret_value_123' } }]
+        }
+      ]
+    })
+    const callbackParsed = parseLarkInboundMessage('interactive', callbackOnlyCard, [])
+    expect(callbackParsed.text).toBe('[interactive]')
+    expect(callbackParsed.text).not.toContain('secret_value_123')
     const huge = JSON.stringify({
       title: 'Huge',
       elements: [[{ tag: 'text', text: 'x'.repeat(30_000) }]]

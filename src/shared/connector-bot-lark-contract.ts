@@ -98,7 +98,8 @@ export type ConnectorLarkAppStatus = {
   ownerOpenId?: string
   ownerName?: string
   groupMsgStatus?: LarkGroupMsgStatus
-  autoReplyChatIds: string[]
+  /** Always populated on Phase 1.5+ hosts; undefined on older hosts so UI hides mention-free config cleanly. */
+  autoReplyChatIds?: string[]
   wsState: 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'failed'
   pairingCode?: string
   lastInboundMessageAt?: number
