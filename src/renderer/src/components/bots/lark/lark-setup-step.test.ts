@@ -18,6 +18,7 @@ const SAMPLE_APP = {
   tenantName: 'Northstar Labs',
   ownerOpenId: 'ou_owner_maya',
   ownerName: 'Maya Lin',
+  autoReplyChatIds: [],
   wsState: 'connected' as const
 }
 

@@ -34,6 +34,7 @@ function larkShape(current: BotLarkView): string | null {
       app.region,
       app.wsState,
       app.groupMsgStatus,
+      app.autoReplyChatIds,
       app.ownerOpenId,
       app.pairingCode,
       app.lastInboundMessageAt

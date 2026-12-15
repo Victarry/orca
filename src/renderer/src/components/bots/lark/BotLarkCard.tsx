@@ -20,6 +20,7 @@ import { botErrorMessage } from '../bot-presentation'
 import { BotWhoCanAskInsetList } from '../BotWhoCanAskInsetList'
 import type { BotWhoCanAskService } from '../BotWhoCanAskList'
 import { useBotComputerLabel } from '../use-bot-host-label'
+import { BotLarkAutoReplyChatsSection } from './BotLarkAutoReplyChatsSection'
 import { CopyFieldRow } from './BotLarkSetupSteps'
 import { larkCardFace } from './bot-lark-card-face'
 import { formatLarkPairingCommand, larkAppSettingsUrl } from './lark-setup-step'
@@ -302,6 +303,16 @@ export function BotLarkCard({
             </div>
           </BotConnectorSection>
           <BotWhoCanAskInsetList bot={bot} service={people} />
+          {face.live ? (
+            <BotLarkAutoReplyChatsSection
+              hostId={bot.hostId}
+              appId={app.appId}
+              service={service}
+              autoReplyChatIds={face.live.autoReplyChatIds}
+              groupMsgStatus={face.live.groupMsgStatus}
+              canFetchChats={face.kind === 'connected' || face.kind === 'pending-admin'}
+            />
+          ) : null}
         </>
       }
     />

@@ -88,6 +88,9 @@ export const BotLarkConnectManual = lazyZodSchema(() =>
   })
 )
 export const BotLarkAppId = lazyZodSchema(() => z.object({ appId: Id }))
+export const BotLarkSetAutoReplyChats = lazyZodSchema(() =>
+  z.object({ appId: Id, chatIds: z.array(z.string().max(256)).max(200) })
+)
 export const BotLarkPeople = lazyZodSchema(() => z.object({ appId: Id, query: Query }))
 export const BotLarkDisconnect = lazyZodSchema(() => z.object({ botId: Id, appId: Id }))
 

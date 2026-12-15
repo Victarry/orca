@@ -116,7 +116,7 @@ describe('BOT_LARK_METHODS', () => {
     rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  it('returns BOT_LARK_OFF for all 17 methods when the switch is off', async () => {
+  it('returns BOT_LARK_OFF for all 19 methods when the switch is off', async () => {
     process.env.ORCA_TEST_LARK_CONNECTOR = '0'
     const sampleParams: Record<string, unknown> = {
       'bots.lark.state': null,
@@ -132,6 +132,8 @@ describe('BOT_LARK_METHODS', () => {
       'bots.lark.completePairing': { appId: APP_ID },
       'bots.lark.checkApproval': { appId: APP_ID },
       'bots.lark.people': { appId: APP_ID, query: '' },
+      'bots.lark.listChats': { appId: APP_ID },
+      'bots.lark.setAutoReplyChats': { appId: APP_ID, chatIds: ['oc_1'] },
       'bots.lark.disconnect': { botId: 'bot-scout', appId: APP_ID },
       'bots.lark.exportDiagnostics': { appId: APP_ID },
       'bots.lark.cliStatus': { bot: 'bot-scout' },
@@ -153,7 +155,7 @@ describe('BOT_LARK_METHODS', () => {
         contentBase64: 'YWJjZA=='
       }
     }
-    expect(BOT_LARK_METHODS).toHaveLength(17)
+    expect(BOT_LARK_METHODS).toHaveLength(19)
     for (const method of BOT_LARK_METHODS) {
       const res = await callMethod(method.name, sampleParams[method.name], ctx)
       expect(res, method.name).toEqual({ ok: false, error: BOT_LARK_OFF })
@@ -501,5 +503,124 @@ describe('BOT_LARK_METHODS', () => {
     resolveHost(host)
 
     expect(await statePromise).toEqual({ ok: true, value: { apps: [] } })
+  })
+
+  it('enforces accounts-admin owner-only permissions on setAutoReplyChats/listChats, persists normalized chatIds, updates live router cache, and exposes read-only CLI fields', async () => {
+    process.env.ORCA_TEST_LARK_CONNECTOR = '1'
+    const setMethod = BOT_LARK_METHODS.find((m) => m.name === 'bots.lark.setAutoReplyChats')
+    const listMethod = BOT_LARK_METHODS.find((m) => m.name === 'bots.lark.listChats')
+    expect(setMethod).toMatchObject({ permission: 'accounts-admin', share: 'not-shared' })
+    expect(listMethod).toMatchObject({ permission: 'accounts-admin', share: 'not-shared' })
+
+    await host.start()
+    expect(
+      await callMethod('bots.lark.setAutoReplyChats', { appId: APP_ID, chatIds: ['oc_1'] }, ctx)
+    ).toEqual({ ok: false, error: 'app_not_found' })
+    expect(await callMethod('bots.lark.listChats', { appId: APP_ID }, ctx)).toEqual({
+      ok: false,
+      error: 'app_not_found'
+    })
+
+    const saved = await store.saveApp({
+      appId: APP_ID,
+      appSecret: APP_SECRET,
+      region: 'feishu',
+      botId: 'bot-scout',
+      ownerOpenId: 'ou_owner_maya',
+      botOpenId: 'ou_bot_scout',
+      botName: 'Scout',
+      groupMsgStatus: 'active'
+    })
+    bots = [makeBot([{ appId: APP_ID, region: 'feishu' }])]
+    await host.connectApp(saved)
+
+    const setRes = await callMethod(
+      'bots.lark.setAutoReplyChats',
+      { appId: APP_ID, chatIds: [' oc_topic_1 ', '', 'oc_topic_2', 'oc_topic_1'] },
+      ctx
+    )
+    expect(setRes).toEqual({
+      ok: true,
+      value: { appId: APP_ID, autoReplyChatIds: ['oc_topic_1', 'oc_topic_2'] }
+    })
+
+    // Persisted in credential store without losing appSecret and reflected in bots.lark.state.
+    const reloaded = await store.getApp(APP_ID)
+    expect(reloaded?.autoReplyChatIds).toEqual(['oc_topic_1', 'oc_topic_2'])
+    expect(reloaded?.appSecret).toBe(APP_SECRET)
+
+    const stateRes = await callMethod<{
+      ok: boolean
+      value?: { apps: { appId: string; autoReplyChatIds: string[] }[] }
+    }>('bots.lark.state', null, ctx)
+    expect(stateRes.value?.apps[0]?.autoReplyChatIds).toEqual(['oc_topic_1', 'oc_topic_2'])
+    expect(JSON.stringify(stateRes)).not.toContain(APP_SECRET)
+
+    // Router immediately sees updated autoReplyChatIds via refreshed appsCache.
+    const dispatchSpy = vi.spyOn(host.bridge, 'dispatchInbound').mockResolvedValue(undefined)
+    await host.router.handleMessage({
+      appId: APP_ID,
+      messageId: 'om_live_auto',
+      chatId: 'oc_topic_1',
+      chatType: 'group',
+      msgType: 'text',
+      content: JSON.stringify({ text: 'live check' }),
+      senderOpenId: 'ou_owner_maya',
+      senderType: 'user',
+      mentions: []
+    })
+    expect(dispatchSpy).toHaveBeenCalledTimes(1)
+
+    // listChats paginates and returns joined chats; CLI status/chats expose read-only fields.
+    vi.spyOn(LarkRestClient.prototype, 'listChats')
+      .mockResolvedValueOnce({
+        items: [{ chatId: 'oc_topic_1', name: 'Alerts Topic' }],
+        hasMore: true,
+        pageToken: 'p2'
+      })
+      .mockResolvedValueOnce({
+        items: [{ chatId: 'oc_normal', name: 'Random Chat' }],
+        hasMore: false
+      })
+    expect(await callMethod('bots.lark.listChats', { appId: APP_ID }, ctx)).toEqual({
+      ok: true,
+      value: {
+        chats: [
+          { chatId: 'oc_topic_1', name: 'Alerts Topic' },
+          { chatId: 'oc_normal', name: 'Random Chat' }
+        ]
+      }
+    })
+
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: add assertEnabled for cliStatus/cliChats caller check
+    ;(ctx.runtime.bots as unknown as { assertEnabled: () => void }).assertEnabled = () => {}
+    const cliStatus = await callMethod<{
+      ok: boolean
+      value?: { apps: { appId: string; autoReplyChatIds: string[] }[] }
+    }>('bots.lark.cliStatus', { bot: 'bot-scout' }, ctx)
+    expect(cliStatus.value?.apps[0]?.autoReplyChatIds).toEqual(['oc_topic_1', 'oc_topic_2'])
+
+    vi.spyOn(LarkRestClient.prototype, 'listChats').mockResolvedValueOnce({
+      items: [
+        { chatId: 'oc_topic_1', name: 'Alerts Topic' },
+        { chatId: 'oc_normal', name: 'Random Chat' }
+      ],
+      hasMore: false
+    })
+    const cliChats = await callMethod<{
+      ok: boolean
+      value?: { chats: { chatId: string; autoReply: boolean }[] }
+    }>('bots.lark.cliChats', { bot: 'bot-scout' }, ctx)
+    expect(cliChats.value?.chats).toEqual([
+      expect.objectContaining({ chatId: 'oc_topic_1', autoReply: true }),
+      expect.objectContaining({ chatId: 'oc_normal', autoReply: false })
+    ])
+
+    // listChats gracefully returns ok:false when Feishu REST call fails.
+    vi.spyOn(LarkRestClient.prototype, 'listChats').mockRejectedValueOnce(new Error('network_err'))
+    expect(await callMethod('bots.lark.listChats', { appId: APP_ID }, ctx)).toEqual({
+      ok: false,
+      error: 'network_err'
+    })
   })
 })

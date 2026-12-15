@@ -48,6 +48,29 @@ function stubLarkHost(live: ConnectorLarkAppStatus): void {
           }
         }
       }
+      if (args.method === 'bots.lark.listChats') {
+        return {
+          ok: true,
+          result: {
+            ok: true,
+            value: {
+              chats: [
+                { chatId: 'oc_alerts', name: 'Production Alerts' },
+                { chatId: 'oc_eng', name: 'Engineering' }
+              ]
+            }
+          }
+        }
+      }
+      if (args.method === 'bots.lark.setAutoReplyChats') {
+        return {
+          ok: true,
+          result: {
+            ok: true,
+            value: { appId: live.appId, autoReplyChatIds: live.autoReplyChatIds }
+          }
+        }
+      }
       return prev(args)
     }
   })
@@ -69,6 +92,7 @@ export const connected = defineFixture({
       ...APP_RECORD,
       botId: INVENTED_BOT.id,
       groupMsgStatus: 'active',
+      autoReplyChatIds: ['oc_alerts'],
       wsState: 'connected'
     }),
   render: () => (
@@ -85,6 +109,7 @@ export const pendingAdmin = defineFixture({
       ...APP_RECORD,
       botId: INVENTED_BOT.id,
       groupMsgStatus: 'pending_admin',
+      autoReplyChatIds: [],
       wsState: 'connected'
     }),
   render: () => (

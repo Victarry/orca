@@ -84,7 +84,13 @@ export const LARK_CLI_RPC_METHODS = [
           readScope && readScope.kind !== 'none'
             ? allApps
                 .filter((app) => app.appId === readScope.appId)
-                .map(({ ownerOpenId: _owner, ...rest }) => rest)
+                .map(({ ownerOpenId: _owner, autoReplyChatIds, ...rest }) => ({
+                  ...rest,
+                  autoReplyChatIds:
+                    readScope.kind === 'chat'
+                      ? autoReplyChatIds.filter((id) => id === readScope.chatId)
+                      : []
+                }))
             : readScope?.kind === 'none'
               ? []
               : allApps

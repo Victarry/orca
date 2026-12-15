@@ -2,6 +2,8 @@
 import {
   BOT_LARK_OFF,
   LARK_APP_ID_PATTERN,
+  type ConnectorLarkAutoReplyChatsResult,
+  type ConnectorLarkChatsResult,
   type ConnectorLarkCheckApprovalResult,
   type ConnectorLarkDiagnosticsResult,
   type ConnectorLarkManualConnectResult,
@@ -17,6 +19,7 @@ import {
   BotLarkDisconnect,
   BotLarkPeople,
   BotLarkQrSession,
+  BotLarkSetAutoReplyChats,
   BotLarkStartQr
 } from '../../../../shared/rpc-contract/bots-connector-setup-params'
 import { larkConnectorOn } from '../../../lark/lark-switch'
@@ -188,6 +191,56 @@ export const BOT_LARK_METHODS = [
       withHost(ctx, async (host) =>
         ok({ people: await listLarkCandidatePeople(host, appId, query) })
       )
+  }),
+  defineMethod({
+    name: 'bots.lark.listChats',
+    permission: 'accounts-admin',
+    share: 'not-shared',
+    params: BotLarkAppId,
+    handler: ({ appId }, ctx): Promise<ConnectorLarkResult<ConnectorLarkChatsResult>> =>
+      withHost(ctx, async (host) => {
+        const cred = await host.credentialStore.getApp(appId)
+        if (!cred) {
+          return fail('app_not_found')
+        }
+        const client =
+          host.getRestClient(appId) ??
+          new LarkRestClient({ appId: cred.appId, appSecret: cred.appSecret, region: cred.region })
+        try {
+          const chats: { chatId: string; name: string }[] = []
+          let pageToken: string | undefined
+          for (let page = 0; page < 5; page += 1) {
+            const listed = await client.listChats({ pageSize: 100, pageToken })
+            for (const item of listed.items) {
+              chats.push({ chatId: item.chatId, name: item.name })
+            }
+            if (!listed.hasMore || !listed.pageToken) {
+              break
+            }
+            pageToken = listed.pageToken
+          }
+          return ok({ chats })
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : 'list_chats_failed')
+        }
+      })
+  }),
+  defineMethod({
+    name: 'bots.lark.setAutoReplyChats',
+    permission: 'accounts-admin',
+    share: 'not-shared',
+    params: BotLarkSetAutoReplyChats,
+    handler: (
+      { appId, chatIds },
+      ctx
+    ): Promise<ConnectorLarkResult<ConnectorLarkAutoReplyChatsResult>> =>
+      withHost(ctx, async (host) => {
+        const updated = await host.setAutoReplyChatIds(appId, chatIds)
+        if (!updated) {
+          return fail('app_not_found')
+        }
+        return ok({ appId: updated.appId, autoReplyChatIds: updated.autoReplyChatIds ?? [] })
+      })
   }),
   defineMethod({
     name: 'bots.lark.disconnect',

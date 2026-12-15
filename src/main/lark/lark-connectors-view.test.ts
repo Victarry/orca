@@ -57,6 +57,7 @@ describe('readLocalLarkConnectors and bot-connectors-view offline Lark exposure'
         botId: 'bot-1',
         ownerOpenId: 'ou_owner_42',
         wsState: 'connected',
+        autoReplyChatIds: [],
         wsHistory: [],
         apiErrors: []
       }
@@ -128,6 +129,7 @@ describe('readLocalLarkConnectors and bot-connectors-view offline Lark exposure'
         botId: 'bot-1',
         ownerOpenId: 'ou_owner_99',
         wsState: 'connected',
+        autoReplyChatIds: [],
         wsHistory: [],
         apiErrors: []
       }
@@ -187,6 +189,7 @@ describe('readLocalLarkConnectors and bot-connectors-view offline Lark exposure'
         botId: bot.id,
         ownerOpenId: 'ou_secret_owner_A',
         wsState: 'connected',
+        autoReplyChatIds: [],
         wsHistory: [],
         apiErrors: []
       },
@@ -196,6 +199,7 @@ describe('readLocalLarkConnectors and bot-connectors-view offline Lark exposure'
         botId: bot.id,
         ownerOpenId: 'ou_secret_owner_B',
         wsState: 'connected',
+        autoReplyChatIds: [],
         wsHistory: [],
         apiErrors: []
       }

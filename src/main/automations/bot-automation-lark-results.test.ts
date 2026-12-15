@@ -233,6 +233,7 @@ describe('automations --results-to lark:<target>', () => {
       region: 'feishu',
       botId: BOT.id,
       ownerOpenId: 'ou_owner',
+      autoReplyChatIds: [],
       wsState: 'connected',
       wsHistory: [],
       apiErrors: []

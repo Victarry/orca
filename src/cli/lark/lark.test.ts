@@ -150,10 +150,42 @@ describe('orca lark CLI specs and dispatch', () => {
                   region: 'feishu',
                   ownerOpenId: 'ou_1',
                   wsState: 'connected',
+                  autoReplyChatIds: ['oc_alerts'],
                   pendingPairing: false
                 }
               ],
               allowedFileRoots: [dir]
+            }
+          },
+          _meta: { runtimeId: 'local' }
+        }
+      }
+      if (method === 'bots.lark.cliChats') {
+        return {
+          id: '1b',
+          ok: true as const,
+          result: {
+            ok: true,
+            value: {
+              bot: 'OpsBot',
+              owners: [],
+              chats: [
+                {
+                  appId: 'cli_aabbccddeeff0011',
+                  chatId: 'oc_alerts',
+                  name: 'Alerts',
+                  ref: 'lark:cli_aabbccddeeff0011:oc_alerts',
+                  autoReply: true
+                },
+                {
+                  appId: 'cli_aabbccddeeff0011',
+                  chatId: 'oc_general',
+                  name: 'General',
+                  ref: 'lark:cli_aabbccddeeff0011:oc_general',
+                  autoReply: false
+                }
+              ],
+              threads: []
             }
           },
           _meta: { runtimeId: 'local' }
@@ -217,6 +249,32 @@ describe('orca lark CLI specs and dispatch', () => {
 
     await dispatch(['lark', 'status'], { client, cwd: dir, json: false, flags: new Map() })
     expect(log).toHaveBeenCalledWith(expect.stringContaining('cli_aabbccddeeff0011'))
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('autoReply=oc_alerts'))
+
+    log.mockClear()
+    await dispatch(['lark', 'chats'], { client, cwd: dir, json: false, flags: new Map() })
+    const chatsOut = String(log.mock.calls[0]?.[0] ?? '')
+    expect(chatsOut).toContain('oc_alerts')
+    expect(chatsOut).toContain('[auto-reply]')
+    expect(chatsOut).toContain('oc_general')
+
+    log.mockClear()
+    await dispatch(['lark', 'chats'], { client, cwd: dir, json: true, flags: new Map() })
+    const chatsJson = JSON.parse(String(log.mock.calls[0]?.[0] ?? '{}'))
+    const chatsPayload = chatsJson.result ?? chatsJson
+    expect(chatsPayload.chats).toEqual([
+      expect.objectContaining({ chatId: 'oc_alerts', autoReply: true }),
+      expect.objectContaining({ chatId: 'oc_general', autoReply: false })
+    ])
+
+    // Read-only CLI boundary: no subcommand exists to mutate autoReplyChatIds.
+    expect(LARK_COMMAND_SPECS.map((s) => s.path.join(' '))).toEqual([
+      'lark status',
+      'lark chats',
+      'lark read',
+      'lark send',
+      'lark react'
+    ])
 
     // Small file transfers inline bytes (no host filePaths sent over RPC).
     await dispatch(['lark', 'send'], {

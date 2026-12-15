@@ -140,7 +140,8 @@ export class LarkRouter {
       rootMessageId: event.rootId
     })
     if (!thread) {
-      if (!mentionedBot) {
+      const autoReplyEnabled = Boolean(app.autoReplyChatIds?.includes(event.chatId))
+      if (!mentionedBot && !(autoReplyEnabled && role !== null)) {
         return
       }
       await this.routeTopLevel(app, bot, event, parsed, role, true)

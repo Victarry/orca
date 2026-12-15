@@ -7,30 +7,19 @@ import { replyLarkText } from './lark-bridge-delivery'
 import {
   defaultLarkCredentialStorePath,
   LarkCredentialStore,
+  normalizeLarkAutoReplyChatIds,
   type LarkAppCredential
 } from './lark-credential-store'
 import { hasMissingBoundLarkApps, LarkHostRetryScheduler } from './lark-host-retry'
-import type { LarkHostServiceDeps } from './lark-host-service-types'
+import type { LarkAppRuntimeState, LarkHostServiceDeps } from './lark-host-service-types'
 import { clearAllStagedLarkOutboundUploads } from './lark-outbound-upload-store'
-import { LarkRestClient, type LarkApiErrorRecord } from './lark-rest-client'
+import { LarkRestClient } from './lark-rest-client'
 import { LarkRouter } from './lark-router'
 import { LarkStateStore } from './lark-state-store'
 import { larkConnectorOn, onLarkConnectorSwitched } from './lark-switch'
-import {
-  LarkWsManager,
-  type LarkWsConnectionState,
-  type LarkWsHistoryEntry
-} from './lark-ws-manager'
+import { LarkWsManager } from './lark-ws-manager'
 
-export type { LarkHostServiceDeps } from './lark-host-service-types'
-
-export type LarkAppRuntimeState = Omit<LarkAppCredential, 'appSecret' | 'updatedAt'> & {
-  wsState: LarkWsConnectionState
-  wsHistory: LarkWsHistoryEntry[]
-  apiErrors: LarkApiErrorRecord[]
-  pairingCode?: string
-  lastInboundMessageAt?: number
-}
+export type { LarkAppRuntimeState, LarkHostServiceDeps } from './lark-host-service-types'
 
 export class LarkHostService {
   readonly credentialStore: LarkCredentialStore
@@ -278,14 +267,28 @@ export class LarkHostService {
     return this.clients.get(appId) ?? null
   }
 
+  async setAutoReplyChatIds(
+    appId: string,
+    chatIds: readonly string[]
+  ): Promise<LarkAppCredential | null> {
+    const updated = await this.credentialStore.updateApp(appId, {
+      autoReplyChatIds: normalizeLarkAutoReplyChatIds(chatIds)
+    })
+    if (updated && this.appsCache.has(appId)) {
+      this.appsCache.set(appId, updated)
+    }
+    return updated
+  }
+
   async listAppStates(botId?: string): Promise<LarkAppRuntimeState[]> {
     const stored = botId
       ? await this.credentialStore.getAppsForBot(botId)
       : await this.credentialStore.listApps()
-    return stored.map(({ appSecret: _s, updatedAt: _u, ...meta }) => {
+    return stored.map(({ appSecret: _s, updatedAt: _u, autoReplyChatIds, ...meta }) => {
       const last = this.stateStore.getLastInboundMessageAt(meta.appId)
       return {
         ...meta,
+        autoReplyChatIds: normalizeLarkAutoReplyChatIds(autoReplyChatIds),
         wsState: this.wsManager.getConnectionState(meta.appId),
         wsHistory: this.wsManager.getConnectionHistory(meta.appId),
         apiErrors: this.clients.get(meta.appId)?.lastErrors() ?? [],

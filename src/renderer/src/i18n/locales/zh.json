@@ -33661,6 +33661,18 @@
         "diagnosticsFailed": "无法导出 {{service}} 诊断信息。",
         "diagnosticsCopyFailed": "无法将诊断信息复制到剪贴板",
         "removeFailed": "无法移除 {{service}}。请重试。"
+      },
+      "autoReply": {
+        "saveFailed": "无法保存免 @ 自动回复群设置，请重试。",
+        "heading": "免 @ 自动新建 Side Chat 群",
+        "refresh": "刷新群列表",
+        "description": "已授权成员在所选群组发消息时，无需 @ 机器人即可立即新建独立 Side Chat 并在话题楼内回复。",
+        "permissionHint": "需要在 {{service}} 开通 im:message.group_msg 权限，机器人才能接收未 @ 的群消息。",
+        "loadFailed": "无法加载已加入的群列表，仍可在下方手动输入群 ID（oc_…）。",
+        "empty": "暂未发现已加入的群组。请将机器人拉入群聊或在下方手动输入群 ID。",
+        "manualPlaceholder": "oc_…",
+        "manualLabel": "添加群聊 ID",
+        "add": "添加"
       }
     }
   },

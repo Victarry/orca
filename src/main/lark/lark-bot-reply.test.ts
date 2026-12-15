@@ -87,6 +87,7 @@ function makeRuntime(client: LarkRestClient, stateStore = new LarkStateStore(':m
       region: 'feishu',
       botId: BOT.id,
       ownerOpenId: 'ou_owner',
+      autoReplyChatIds: [],
       wsState: 'connected',
       wsHistory: [],
       apiErrors: []

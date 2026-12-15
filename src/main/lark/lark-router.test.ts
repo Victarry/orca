@@ -336,4 +336,147 @@ describe('LarkRouter', () => {
     expect(stops).toEqual([{ appId: APP_A, externalId: larkConversationExternalId(APP_A, 'oc_1') }])
     vi.restoreAllMocks()
   })
+
+  it('routes unmentioned top-level group messages for authorized users in autoReplyChatIds while blocking outsiders, non-user bots, and non-listed groups', async () => {
+    const { router, stateStore, routed, notices } = setup([
+      makeApp({ appId: APP_A, autoReplyChatIds: ['oc_topic_auto'] })
+    ])
+
+    // 1) Owner text, post, image, interactive, and merge_forward in autoReply group route immediately without @Bot.
+    const ownerMessages = [
+      { msgType: 'text', content: JSON.stringify({ text: 'check production' }) },
+      {
+        msgType: 'post',
+        content: JSON.stringify({ title: 'Report', content: [[{ tag: 'text', text: 'see logs' }]] })
+      },
+      { msgType: 'image', content: JSON.stringify({ image_key: 'img_v3_auto' }) },
+      {
+        msgType: 'interactive',
+        content: JSON.stringify({
+          title: 'Alert',
+          elements: [[{ tag: 'text', text: 'disk full' }]]
+        })
+      },
+      { msgType: 'merge_forward', content: 'Merged and Forwarded Message' }
+    ]
+    for (let i = 0; i < ownerMessages.length; i += 1) {
+      await router.handleMessage({
+        appId: APP_A,
+        messageId: `om_auto_${i}`,
+        chatId: 'oc_topic_auto',
+        chatType: 'group',
+        msgType: ownerMessages[i]!.msgType,
+        content: ownerMessages[i]!.content,
+        senderOpenId: 'ou_owner_ada',
+        senderType: 'user',
+        mentions: []
+      })
+    }
+    expect(routed).toHaveLength(5)
+    expect(routed.map((r) => r.event.messageId)).toEqual([
+      'om_auto_0',
+      'om_auto_1',
+      'om_auto_2',
+      'om_auto_3',
+      'om_auto_4'
+    ])
+    expect(routed[0]?.isGroup).toBe(true)
+    expect(routed[0]?.existingThreadId).toBeUndefined()
+
+    // 2) Invited member in autoReply group also routes without @Bot.
+    await router.handleMessage({
+      appId: APP_A,
+      messageId: 'om_member_auto',
+      chatId: 'oc_topic_auto',
+      chatType: 'group',
+      msgType: 'text',
+      content: JSON.stringify({ text: 'member question' }),
+      senderOpenId: 'ou_member_sam',
+      senderType: 'user',
+      mentions: []
+    })
+    expect(routed).toHaveLength(6)
+    expect(routed[5]?.role).toBe('member')
+
+    // 3) Unauthorized outsider in autoReply group without @Bot is silently ignored (no side chat, no notice spam).
+    await router.handleMessage({
+      appId: APP_A,
+      messageId: 'om_outsider_auto',
+      chatId: 'oc_topic_auto',
+      chatType: 'group',
+      msgType: 'text',
+      content: JSON.stringify({ text: 'random chatter' }),
+      senderOpenId: 'ou_stranger',
+      senderType: 'user',
+      mentions: []
+    })
+    expect(routed).toHaveLength(6)
+    expect(notices).toHaveLength(0)
+
+    // 4) Non-user sender (webhook/bot) and self botOpenId in autoReply group are strictly blocked.
+    await router.handleMessage({
+      appId: APP_A,
+      messageId: 'om_webhook_card',
+      chatId: 'oc_topic_auto',
+      chatType: 'group',
+      msgType: 'interactive',
+      content: JSON.stringify({
+        title: 'CI Failed',
+        elements: [[{ tag: 'text', text: 'job #4' }]]
+      }),
+      senderOpenId: 'cli_other_webhook',
+      senderType: 'app',
+      mentions: []
+    })
+    await router.handleMessage({
+      appId: APP_A,
+      messageId: 'om_self_echo',
+      chatId: 'oc_topic_auto',
+      chatType: 'group',
+      msgType: 'text',
+      content: JSON.stringify({ text: 'self echo' }),
+      senderOpenId: 'ou_bot_scout',
+      senderType: 'user',
+      mentions: []
+    })
+    expect(routed).toHaveLength(6)
+
+    // 5) Non-listed ordinary group still requires @Bot for top-level messages.
+    await router.handleMessage({
+      appId: APP_A,
+      messageId: 'om_normal_grp_unmentioned',
+      chatId: 'oc_normal_grp',
+      chatType: 'group',
+      msgType: 'text',
+      content: JSON.stringify({ text: 'ignored without mention' }),
+      senderOpenId: 'ou_owner_ada',
+      senderType: 'user',
+      mentions: []
+    })
+    expect(routed).toHaveLength(6)
+
+    // 6) Existing thread in ordinary group still allows mention-free follow-up.
+    stateStore.upsertThread({
+      appId: APP_A,
+      threadId: 'omt_normal_1',
+      rootMessageId: 'om_root_normal',
+      chatId: 'oc_normal_grp',
+      botId: 'bot-scout'
+    })
+    await router.handleMessage({
+      appId: APP_A,
+      messageId: 'om_normal_followup',
+      chatId: 'oc_normal_grp',
+      chatType: 'group',
+      threadId: 'omt_normal_1',
+      rootId: 'om_root_normal',
+      msgType: 'text',
+      content: JSON.stringify({ text: 'follow up without mention' }),
+      senderOpenId: 'ou_owner_ada',
+      senderType: 'user',
+      mentions: []
+    })
+    expect(routed).toHaveLength(7)
+    expect(routed[6]?.existingThreadId).toBe('omt_normal_1')
+  })
 })

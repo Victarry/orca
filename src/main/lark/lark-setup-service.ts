@@ -167,6 +167,7 @@ export function toLarkAppStatus(
     ...(state.ownerOpenId ? { ownerOpenId: state.ownerOpenId } : {}),
     ...(state.ownerName ? { ownerName: state.ownerName } : {}),
     ...(state.groupMsgStatus ? { groupMsgStatus: state.groupMsgStatus } : {}),
+    autoReplyChatIds: [...(state.autoReplyChatIds ?? [])],
     wsState: state.wsState,
     ...(state.pairingCode ? { pairingCode: state.pairingCode } : {}),
     ...(state.lastInboundMessageAt !== undefined
@@ -207,7 +208,8 @@ export async function saveAndConnectLarkApp(
   if (probe.status === 'auth_error') {
     return { status: 'auth_error', error: 'invalid_credentials' }
   }
-  const existingOwner = (await host.credentialStore.getApp(input.appId))?.ownerOpenId
+  const existingApp = await host.credentialStore.getApp(input.appId)
+  const existingOwner = existingApp?.ownerOpenId
   const ownerOpenId =
     input.ownerOpenId ??
     existingOwner ??
@@ -230,7 +232,10 @@ export async function saveAndConnectLarkApp(
     tenantName,
     botOpenId: probe.botOpenId,
     botName: probe.botName,
-    groupMsgStatus: probe.groupMsgStatus
+    groupMsgStatus: probe.groupMsgStatus,
+    ...(existingApp?.autoReplyChatIds !== undefined
+      ? { autoReplyChatIds: existingApp.autoReplyChatIds }
+      : {})
   })
   await updateBotRecord(input.botId, (existing) => ({
     larkApps: [
@@ -251,6 +256,7 @@ export async function saveAndConnectLarkApp(
   const app = toLarkAppStatus(
     states.find((s) => s.appId === saved.appId) ?? {
       ...saved,
+      autoReplyChatIds: saved.autoReplyChatIds ?? [],
       wsState: host.wsManager.getConnectionState(saved.appId),
       wsHistory: [],
       apiErrors: [],

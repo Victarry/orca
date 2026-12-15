@@ -37,7 +37,8 @@ async function listScopedChats(input: {
     )
   }
   const allApps = await host.listAppStates(bot.id)
-  if (!allApps.some((entry) => entry.appId === scope.appId)) {
+  const scopedApp = allApps.find((entry) => entry.appId === scope.appId)
+  if (!scopedApp) {
     return { bot: bot.name, owners: [], chats: [], threads: [] }
   }
 
@@ -90,7 +91,8 @@ async function listScopedChats(input: {
       appId: scope.appId,
       chatId: scope.chatId,
       name: chatName,
-      ref: `lark:${scope.appId}:${scope.chatId}`
+      ref: `lark:${scope.appId}:${scope.chatId}`,
+      autoReply: scopedApp.autoReplyChatIds.includes(scope.chatId)
     })
   }
   return { bot: bot.name, owners: [], chats, threads: [] }
@@ -134,6 +136,7 @@ export async function listLarkCliChats(input: {
         })
       }
     }
+    const autoReplySet = new Set(app.autoReplyChatIds ?? [])
     const { client } = await resolveLarkAppAndClient(host, bot, app.appId)
     let pageToken: string | undefined
     for (let page = 0; page < MAX_LIST_CHAT_PAGES; page += 1) {
@@ -148,7 +151,8 @@ export async function listLarkCliChats(input: {
             appId: app.appId,
             chatId: item.chatId,
             name: item.name,
-            ref: `lark:${app.appId}:${item.chatId}`
+            ref: `lark:${app.appId}:${item.chatId}`,
+            autoReply: autoReplySet.has(item.chatId)
           })
         }
       }

@@ -136,6 +136,7 @@ function makeTestEnv(
     botId: BOT.id,
     ownerOpenId: options.unpairedCode ? undefined : 'ou_owner',
     ownerName: options.unpairedCode ? undefined : 'Owner',
+    autoReplyChatIds: [],
     wsState: 'connected',
     wsHistory: [{ at: 1_700_000_000_000, state: 'connected' }],
     apiErrors: [],

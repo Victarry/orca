@@ -257,4 +257,36 @@ describe('LarkCredentialStore', () => {
     const store = new LarkCredentialStore(badPath)
     await expect(store.listApps()).rejects.toMatchObject({ code: 'EISDIR' })
   })
+
+  it('normalizes autoReplyChatIds (trim, drop empty, dedupe preserving order) and stays compatible with legacy records', async () => {
+    const { store, filePath } = makeStore()
+
+    // Legacy file written without autoReplyChatIds loads cleanly.
+    await store.saveApp({
+      appId: 'cli_testapp00000010',
+      appSecret: 'sec_legacy_secret',
+      region: 'feishu',
+      botId: 'bot-scout',
+      ownerOpenId: 'ou_owner_1'
+    })
+    const legacyLoaded = await store.getApp('cli_testapp00000010')
+    expect(legacyLoaded?.autoReplyChatIds).toBeUndefined()
+
+    // Update normalizes and preserves appSecret and existing fields.
+    const updated = await store.updateApp('cli_testapp00000010', {
+      autoReplyChatIds: [' oc_first ', '', '   ', 'oc_second', 'oc_first', ' oc_third ']
+    })
+    expect(updated?.autoReplyChatIds).toEqual(['oc_first', 'oc_second', 'oc_third'])
+    expect(updated?.appSecret).toBe('sec_legacy_secret')
+    expect(updated?.ownerOpenId).toBe('ou_owner_1')
+
+    // Fresh store instance reads persisted normalized list from disk.
+    const reloaded = await new LarkCredentialStore(filePath).getApp('cli_testapp00000010')
+    expect(reloaded?.autoReplyChatIds).toEqual(['oc_first', 'oc_second', 'oc_third'])
+    expect(reloaded?.appSecret).toBe('sec_legacy_secret')
+
+    // Clearing to empty list persists [].
+    const cleared = await store.updateApp('cli_testapp00000010', { autoReplyChatIds: [] })
+    expect(cleared?.autoReplyChatIds).toEqual([])
+  })
 })

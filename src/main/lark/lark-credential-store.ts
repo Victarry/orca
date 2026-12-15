@@ -18,6 +18,23 @@ import {
   writeEncryptedCredential
 } from '../credentials/integration-credential-file'
 
+export function normalizeLarkAutoReplyChatIds(chatIds?: readonly string[]): string[] {
+  if (!chatIds || chatIds.length === 0) {
+    return []
+  }
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of chatIds) {
+    const trimmed = raw.trim()
+    if (!trimmed || seen.has(trimmed)) {
+      continue
+    }
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+  return out
+}
+
 const LarkAppCredentialSchema = lazyZodSchema(() =>
   z.object({
     appId: z.string().min(1),
@@ -30,6 +47,7 @@ const LarkAppCredentialSchema = lazyZodSchema(() =>
     botOpenId: z.string().min(1).optional(),
     botName: z.string().optional(),
     groupMsgStatus: LarkGroupMsgStatusSchema.optional(),
+    autoReplyChatIds: z.array(z.string()).optional(),
     updatedAt: z.string().min(1)
   })
 )
@@ -52,6 +70,7 @@ export type LarkAppCredential = {
   botOpenId?: string
   botName?: string
   groupMsgStatus?: LarkGroupMsgStatus
+  autoReplyChatIds?: string[]
   updatedAt: string
 }
 
@@ -99,6 +118,9 @@ export class LarkCredentialStore {
       const map = await this.readMap()
       const saved: LarkAppCredential = LarkAppCredentialSchema.parse({
         ...input,
+        ...(input.autoReplyChatIds !== undefined
+          ? { autoReplyChatIds: normalizeLarkAutoReplyChatIds(input.autoReplyChatIds) }
+          : {}),
         updatedAt: input.updatedAt ?? new Date().toISOString()
       })
       map[saved.appId] = saved
@@ -117,6 +139,9 @@ export class LarkCredentialStore {
       const next: LarkAppCredential = LarkAppCredentialSchema.parse({
         ...existing,
         ...patch,
+        ...(patch.autoReplyChatIds !== undefined
+          ? { autoReplyChatIds: normalizeLarkAutoReplyChatIds(patch.autoReplyChatIds) }
+          : {}),
         appId,
         updatedAt: patch.updatedAt ?? new Date().toISOString()
       })
@@ -184,7 +209,14 @@ export class LarkCredentialStore {
     if (!parsed.success) {
       throw new CredentialDecryptionError('Lark')
     }
-    return { ...parsed.data.apps }
+    const normalized: Record<string, LarkAppCredential> = {}
+    for (const [id, entry] of Object.entries(parsed.data.apps)) {
+      normalized[id] =
+        entry.autoReplyChatIds !== undefined
+          ? { ...entry, autoReplyChatIds: normalizeLarkAutoReplyChatIds(entry.autoReplyChatIds) }
+          : entry
+    }
+    return normalized
   }
 
   private async writeMap(apps: Record<string, LarkAppCredential>): Promise<void> {

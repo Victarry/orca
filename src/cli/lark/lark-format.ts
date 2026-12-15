@@ -20,7 +20,11 @@ export function formatLarkStatus(result: LarkCliStatusResult): string {
         ? 'owner=pending-pairing'
         : 'owner=unpaired'
     const groupMsg = app.groupMsgStatus ? ` groupMsg=${app.groupMsgStatus}` : ''
-    lines.push(`- ${app.appId} [${app.region}] ws=${app.wsState} ${owner}${groupMsg}`)
+    const autoReply =
+      app.autoReplyChatIds && app.autoReplyChatIds.length > 0
+        ? ` autoReply=${app.autoReplyChatIds.join(',')}`
+        : ' autoReply=none'
+    lines.push(`- ${app.appId} [${app.region}] ws=${app.wsState} ${owner}${groupMsg}${autoReply}`)
   }
   return lines.join('\n')
 }
@@ -36,7 +40,8 @@ export function formatLarkChats(result: LarkCliChatsResult): string {
   if (result.chats.length > 0) {
     lines.push('Chats:')
     for (const chat of result.chats) {
-      lines.push(`  ${chat.chatId}  ${chat.name}  [${chat.ref}]`)
+      const autoReplyTag = chat.autoReply ? '  [auto-reply]' : ''
+      lines.push(`  ${chat.chatId}  ${chat.name}  [${chat.ref}]${autoReplyTag}`)
     }
   }
   if (result.threads.length > 0) {

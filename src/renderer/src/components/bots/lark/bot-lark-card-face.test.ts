@@ -21,6 +21,7 @@ describe('larkCardFace', () => {
             {
               ...APP,
               botId: 'bot-scout',
+              autoReplyChatIds: [],
               wsState: 'connected',
               groupMsgStatus: 'active'
             }
@@ -37,6 +38,7 @@ describe('larkCardFace', () => {
             {
               ...APP,
               botId: 'bot-scout',
+              autoReplyChatIds: [],
               wsState: 'connected',
               groupMsgStatus: 'pending_admin'
             }
@@ -56,6 +58,7 @@ describe('larkCardFace', () => {
             {
               ...APP,
               botId: 'bot-scout',
+              autoReplyChatIds: [],
               wsState: 'disconnected',
               groupMsgStatus: 'active'
             }
@@ -75,6 +78,7 @@ describe('larkCardFace', () => {
                 ...APP,
                 ownerOpenId: undefined,
                 botId: 'bot-scout',
+                autoReplyChatIds: [],
                 wsState: 'connected',
                 pairingCode: '482913'
               }

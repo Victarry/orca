@@ -98,6 +98,7 @@ export type ConnectorLarkAppStatus = {
   ownerOpenId?: string
   ownerName?: string
   groupMsgStatus?: LarkGroupMsgStatus
+  autoReplyChatIds: string[]
   wsState: 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'failed'
   pairingCode?: string
   lastInboundMessageAt?: number
@@ -136,4 +137,7 @@ export type ConnectorLarkCheckApprovalResult = {
 
 export type ConnectorLarkPerson = { openId: string; name: string }
 export type ConnectorLarkPeopleResult = { people: ConnectorLarkPerson[] }
+export type ConnectorLarkChatSummary = { chatId: string; name: string }
+export type ConnectorLarkChatsResult = { chats: ConnectorLarkChatSummary[] }
+export type ConnectorLarkAutoReplyChatsResult = { appId: string; autoReplyChatIds: string[] }
 export type ConnectorLarkDiagnosticsResult = { json: string }

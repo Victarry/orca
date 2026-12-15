@@ -16,6 +16,7 @@ const APP = {
   ownerOpenId: 'ou_owner_maya',
   ownerName: 'Maya Lin',
   groupMsgStatus: 'active' as const,
+  autoReplyChatIds: [],
   wsState: 'connected' as const
 }
 const makeSession = () => ({

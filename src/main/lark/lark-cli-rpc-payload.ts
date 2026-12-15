@@ -34,6 +34,7 @@ export function toLarkCliAppStatus(state: LarkAppRuntimeState): LarkCliAppStatus
     ...(state.botOpenId ? { botOpenId: state.botOpenId } : {}),
     ...(state.tenantName ? { tenantName: state.tenantName } : {}),
     ...(state.groupMsgStatus ? { groupMsgStatus: state.groupMsgStatus } : {}),
+    autoReplyChatIds: [...(state.autoReplyChatIds ?? [])],
     ...(connectedAt !== undefined ? { connectedAt } : {}),
     pendingPairing: !state.ownerOpenId
   }

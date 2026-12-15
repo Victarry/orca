@@ -42,6 +42,7 @@ function makeAppState(overrides: Partial<LarkAppRuntimeState> = {}): LarkAppRunt
     region: 'feishu',
     botId: 'bot-1',
     ownerOpenId: 'ou_owner_1',
+    autoReplyChatIds: [],
     wsState: 'connected',
     wsHistory: [],
     apiErrors: [],

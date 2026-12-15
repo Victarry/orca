@@ -134,6 +134,7 @@ export type LarkCliAppStatus = {
   botOpenId?: string
   tenantName?: string
   groupMsgStatus?: LarkGroupMsgStatus
+  autoReplyChatIds: string[]
   connectedAt?: number
   pendingPairing: boolean
 }
@@ -158,6 +159,7 @@ export type LarkCliChatItem = {
   chatId: string
   name: string
   ref: string
+  autoReply: boolean
 }
 
 export type LarkCliThreadItem = {

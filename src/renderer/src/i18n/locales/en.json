@@ -34143,6 +34143,18 @@
         "diagnosticsFailed": "Could not export {{service}} diagnostics.",
         "diagnosticsCopyFailed": "Could not copy diagnostics to clipboard",
         "removeFailed": "Could not remove {{service}}. Try again."
+      },
+      "autoReply": {
+        "saveFailed": "Could not save mention-free group chats. Try again.",
+        "heading": "Mention-free group chats",
+        "refresh": "Refresh groups",
+        "description": "Authorized people posting in selected groups start a dedicated side chat immediately without @mentioning the bot.",
+        "permissionHint": "Requires the im:message.group_msg permission in {{service}} so the bot can receive unmentioned group messages.",
+        "loadFailed": "Could not load joined groups. You can still add a group chat ID (oc_…) below.",
+        "empty": "No joined groups found yet. Add the bot to a group or enter a chat ID below.",
+        "manualPlaceholder": "oc_…",
+        "manualLabel": "Add group chat ID",
+        "add": "Add"
       }
     },
     "toolOauth": {
